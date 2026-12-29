@@ -1,4 +1,17 @@
 .git/
+.gradle/
+.android/
+.cache/
+.config/
+.local/
+.gemini/
+.kotlin/
+.bashrc
+.bash_logout
+.profile
+.gitconfig
+.git-credentials
+upload/
 target/
 src/
 petanda-android-jni/
