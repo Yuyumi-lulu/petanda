@@ -1,0 +1,17 @@
+.git/
+target/
+src/
+petanda-android-jni/
+android/
+Cargo.toml
+Cargo.lock
+.env*
+*.log
+*.jks
+*.keystore
+keystore.properties
+firestore.rules
+firebase-blueprint.json
+README.md
+.gitignore
+.firebaserc

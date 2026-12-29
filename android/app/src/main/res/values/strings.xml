@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Petanda</string>
+    <string name="widget_description">Shows your current or next class from Petanda</string>
+    <string name="petanda_web_base_url">https://petanda-1064249297376.asia-southeast1.run.app</string>
+    <string name="default_web_client_id">1064249297376-e7vc6vjsla72ith3jnno24jon69t4332.apps.googleusercontent.com</string>
+</resources>

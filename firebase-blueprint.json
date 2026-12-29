@@ -1,0 +1,190 @@
+{
+  "entities": {
+    "UserSettings": {
+      "title": "User Settings",
+      "description": "Private user preferences and optional saved UiTM matric number for 1-click re-sync.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "description": "Firebase Auth UID of the owner", "maxLength": 128 },
+        "weekPreset": { "type": "string", "description": "Week layout preset: mon_fri, sun_thu, or full_week", "maxLength": 20 },
+        "theme": { "type": "string", "description": "Color theme: system, light, or dark", "maxLength": 12 },
+        "timezone": { "type": "string", "description": "IANA timezone string (default Asia/Kuala_Lumpur)", "maxLength": 64 },
+        "saveMatric": { "type": "boolean", "description": "Whether user opted to save matric number for 1-click re-sync" },
+        "savedMatricNo": { "type": "string", "description": "Optional UiTM matric number digits", "maxLength": 24 },
+        "lastCampusCode": { "type": "string", "description": "Last selected UiTM campus code", "maxLength": 24 },
+        "lastFacultyCode": { "type": "string", "description": "Last selected UiTM faculty code", "maxLength": 24 },
+        "lastUitmSyncAt": { "type": "string", "description": "ISO timestamp of last UiTM sync", "maxLength": 40 },
+        "createdAt": { "type": "string", "description": "ISO creation timestamp", "maxLength": 40 },
+        "updatedAt": { "type": "string", "description": "ISO update timestamp", "maxLength": 40 }
+      },
+      "required": [
+        "ownerId",
+        "weekPreset",
+        "theme",
+        "timezone",
+        "saveMatric",
+        "savedMatricNo",
+        "lastCampusCode",
+        "lastFacultyCode",
+        "lastUitmSyncAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ScheduleSlot": {
+      "title": "Schedule Slot",
+      "description": "Private unified timetable slot belonging to one user (UiTM, custom, or imported).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "source": { "type": "string", "description": "uitm_matric, uitm_icress, custom, or imported_site", "maxLength": 24 },
+        "sourceRef": { "type": "string", "maxLength": 120 },
+        "externalKey": { "type": "string", "maxLength": 200 },
+        "courseCode": { "type": "string", "maxLength": 40 },
+        "title": { "type": "string", "maxLength": 140 },
+        "group": { "type": "string", "maxLength": 60 },
+        "sessionType": { "type": "string", "description": "lecture, tutorial, lab, exam, or custom", "maxLength": 20 },
+        "day": { "type": "integer", "description": "Day of week 0=Sun..6=Sat" },
+        "startMin": { "type": "integer", "description": "Minutes from midnight (0..1439)" },
+        "endMin": { "type": "integer", "description": "Minutes from midnight (1..1440)" },
+        "venue": { "type": "string", "maxLength": 120 },
+        "lecturer": { "type": "string", "maxLength": 140 },
+        "weekParity": { "type": "string", "description": "all, odd, or even", "maxLength": 12 },
+        "startDate": { "type": "string", "description": "Optional YYYY-MM-DD", "maxLength": 12 },
+        "endDate": { "type": "string", "description": "Optional YYYY-MM-DD", "maxLength": 12 },
+        "color": { "type": "string", "description": "#RRGGBB hex color", "pattern": "^#[0-9a-fA-F]{6}$", "maxLength": 7 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "meetingUrl": { "type": "string", "maxLength": 500 },
+        "isPrivate": { "type": "boolean" },
+        "userLocked": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "ownerId",
+        "source",
+        "sourceRef",
+        "externalKey",
+        "courseCode",
+        "title",
+        "group",
+        "sessionType",
+        "day",
+        "startMin",
+        "endMin",
+        "venue",
+        "lecturer",
+        "weekParity",
+        "startDate",
+        "endDate",
+        "color",
+        "notes",
+        "meetingUrl",
+        "isPrivate",
+        "userLocked",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublishedSite": {
+      "title": "Published Site",
+      "description": "User-built timetable webpage served publicly at /site/{slug} when isPublished is true.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "slug": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,46}[a-z0-9]$", "maxLength": 48 },
+        "siteTitle": { "type": "string", "maxLength": 80 },
+        "subtitle": { "type": "string", "maxLength": 200 },
+        "authorLabel": { "type": "string", "maxLength": 60 },
+        "accentColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "maxLength": 7 },
+        "themeMode": { "type": "string", "description": "light, dark, or system", "maxLength": 12 },
+        "weekPreset": { "type": "string", "description": "mon_fri, sun_thu, or full_week", "maxLength": 20 },
+        "publishMode": { "type": "string", "description": "merged or custom_only", "maxLength": 20 },
+        "allowImport": { "type": "boolean", "description": "UI hint controlling whether the import button is shown on public /site/{slug} pages" },
+        "isPublished": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "ownerId",
+        "slug",
+        "siteTitle",
+        "subtitle",
+        "authorLabel",
+        "accentColor",
+        "themeMode",
+        "weekPreset",
+        "publishMode",
+        "allowImport",
+        "isPublished",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicSiteSlot": {
+      "title": "Public Site Slot",
+      "description": "Sanitized timetable slot published under a user's /site/{slug} webpage (no private slots or PII).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "courseCode": { "type": "string", "maxLength": 40 },
+        "title": { "type": "string", "maxLength": 140 },
+        "group": { "type": "string", "maxLength": 60 },
+        "sessionType": { "type": "string", "maxLength": 20 },
+        "day": { "type": "integer" },
+        "startMin": { "type": "integer" },
+        "endMin": { "type": "integer" },
+        "venue": { "type": "string", "maxLength": 120 },
+        "lecturer": { "type": "string", "maxLength": 140 },
+        "weekParity": { "type": "string", "maxLength": 12 },
+        "startDate": { "type": "string", "maxLength": 12 },
+        "endDate": { "type": "string", "maxLength": 12 },
+        "color": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "maxLength": 7 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "meetingUrl": { "type": "string", "maxLength": 500 },
+        "source": { "type": "string", "maxLength": 24 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "ownerId",
+        "courseCode",
+        "title",
+        "group",
+        "sessionType",
+        "day",
+        "startMin",
+        "endMin",
+        "venue",
+        "lecturer",
+        "weekParity",
+        "startDate",
+        "endDate",
+        "color",
+        "notes",
+        "meetingUrl",
+        "source",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/userSettings/{userId}": {
+      "schema": "UserSettings",
+      "description": "Private user preferences and optional saved matric number."
+    },
+    "/slots/{slotId}": {
+      "schema": "ScheduleSlot",
+      "description": "Private unified timetable slots per user."
+    },
+    "/publishedSites/{slug}": {
+      "schema": "PublishedSite",
+      "description": "User-built timetable website metadata; readable publicly when isPublished is true."
+    },
+    "/publishedSites/{slug}/slots/{slotId}": {
+      "schema": "PublicSiteSlot",
+      "description": "Publicly visible non-private slots belonging to a published site."
+    }
+  }
+}

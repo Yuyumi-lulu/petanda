@@ -1,0 +1,307 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// 1. /userSettings/{userId} (doc ID == Firebase Auth UID):
+//    ownerId (string, immutable, == userId), weekPreset (mon_fri|sun_thu|full_week),
+//    theme (system|light|dark), timezone (string <= 64), saveMatric (bool),
+//    savedMatricNo (empty when saveMatric == false; 6..24 digits when saveMatric == true),
+//    lastCampusCode (string <= 24), lastFacultyCode (string <= 24),
+//    lastUitmSyncAt (empty or ISO-8601 timestamp), createdAt (ISO-8601 timestamp, immutable),
+//    updatedAt (ISO-8601 timestamp).
+// 2. /slots/{slotId} (auto ID):
+//    ownerId (string, immutable, == auth.uid), source (immutable: uitm_matric|uitm_icress|custom|imported_site),
+//    sourceRef (string <= 120), externalKey (string <= 200, immutable), courseCode (string <= 40),
+//    title (string <= 140), group (string <= 60), sessionType (lecture|tutorial|lab|exam|custom),
+//    day (int 0..6), startMin (int 0..1439), endMin (int 1..1440, > startMin),
+//    venue (string <= 120), lecturer (string <= 140), weekParity (all|odd|even),
+//    startDate (empty or YYYY-MM-DD), endDate (empty or YYYY-MM-DD, >= startDate when both set),
+//    color (#RRGGBB), notes (string <= 1000), meetingUrl (empty or http(s)://host... <= 500),
+//    isPrivate (bool), userLocked (bool), createdAt (ISO-8601 timestamp, immutable),
+//    updatedAt (ISO-8601 timestamp).
+// 3. /publishedSites/{slug} (doc ID == slug):
+//    ownerId (string, immutable, == auth.uid), slug (immutable, == doc ID, ^[a-z0-9][a-z0-9-]{1,46}[a-z0-9]$),
+//    siteTitle (string 1..80), subtitle (string <= 200), authorLabel (string <= 60, non-PII display label),
+//    accentColor (#RRGGBB), themeMode (light|dark|system), weekPreset (mon_fri|sun_thu|full_week),
+//    publishMode (merged|custom_only), allowImport (bool, UI hint for import button on public sites),
+//    isPublished (bool), createdAt (ISO-8601 timestamp, immutable), updatedAt (ISO-8601 timestamp).
+//    Parent site deletion is disabled to prevent orphaned subcollection resurrection; unpublish via isPublished: false.
+// 4. /publishedSites/{slug}/slots/{slotId} (auto ID):
+//    Sanitized public slot (no isPrivate, no externalKey, no userLocked, no PII).
+//    ownerId (string, immutable, == parent ownerId), courseCode, title, group, sessionType,
+//    day, startMin, endMin, venue, lecturer, weekParity, startDate, endDate, color, notes,
+//    meetingUrl, source, createdAt (ISO-8601 timestamp, immutable), updatedAt (ISO-8601 timestamp).
+//
+// Access Matrix:
+// - userSettings/{userId}: get/delete: owner; list: denied; create/update: owner with strict schema validation.
+// - slots/{slotId}: get/list/delete: owner (resource.data.ownerId == auth.uid); create/update: owner with validation.
+// - publishedSites/{slug}: get: anyone when resource != null && isPublished == true, else owner;
+//   list: owner only; create/update: owner only (slug immutable & matches doc ID); delete: denied.
+// - publishedSites/{slug}/slots/{slotId}: get/list: anyone when parent exists, resource.data.ownerId == parent ownerId,
+//   and (parent.isPublished == true || owner); create/update/delete: parent owner with strict validation.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidHexColor(c) {
+      return c is string && c.size() == 7 && c.matches("^#[0-9a-fA-F]{6}$");
+    }
+
+    function isValidOptionalUrl(u) {
+      return u is string && u.size() <= 500
+        && (u == "" || u.matches("(?i)^https?://[^\\s/]+(/\\S*)?$"));
+    }
+
+    function isValidOptionalDate(d) {
+      return d is string && d.size() <= 10
+        && (d == "" || d.matches("^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"));
+    }
+
+    function isValidSlug(s) {
+      return s is string && s.size() >= 3 && s.size() <= 48
+        && s.matches("^[a-z0-9][a-z0-9-]{1,46}[a-z0-9]$");
+    }
+
+    function isValidIsoTimestamp(t) {
+      return t is string && t.size() >= 20 && t.size() <= 40
+        && t.matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+][0-9]{2}:[0-9]{2}|-[0-9]{2}:[0-9]{2})$");
+    }
+
+    function isValidOptionalIsoTimestamp(t) {
+      return t is string && (t == "" || isValidIsoTimestamp(t));
+    }
+
+    function isValidWeekPreset(p) {
+      return p is string && p in ["mon_fri", "sun_thu", "full_week"];
+    }
+
+    function isValidTheme(t) {
+      return t is string && t in ["system", "light", "dark"];
+    }
+
+    function isValidSource(s) {
+      return s is string && s in ["uitm_matric", "uitm_icress", "custom", "imported_site"];
+    }
+
+    function isValidSessionType(t) {
+      return t is string && t in ["lecture", "tutorial", "lab", "exam", "custom"];
+    }
+
+    function isValidParity(p) {
+      return p is string && p in ["all", "odd", "even"];
+    }
+
+    function isValidUserSettings(data) {
+      return data.keys().hasAll([
+          "ownerId", "weekPreset", "theme", "timezone", "saveMatric",
+          "savedMatricNo", "lastCampusCode", "lastFacultyCode",
+          "lastUitmSyncAt", "createdAt", "updatedAt"
+        ])
+        && data.keys().hasOnly([
+          "ownerId", "weekPreset", "theme", "timezone", "saveMatric",
+          "savedMatricNo", "lastCampusCode", "lastFacultyCode",
+          "lastUitmSyncAt", "createdAt", "updatedAt"
+        ])
+        && data.ownerId is string && data.ownerId.size() <= 128
+        && isValidWeekPreset(data.weekPreset)
+        && isValidTheme(data.theme)
+        && data.timezone is string && data.timezone.size() >= 1 && data.timezone.size() <= 64
+        && data.saveMatric is bool
+        && data.savedMatricNo is string && data.savedMatricNo.size() <= 24
+        && ((data.saveMatric == false && data.savedMatricNo == "")
+          || (data.saveMatric == true && data.savedMatricNo.matches("^[0-9]{6,24}$")))
+        && data.lastCampusCode is string && data.lastCampusCode.size() <= 24
+        && data.lastFacultyCode is string && data.lastFacultyCode.size() <= 24
+        && isValidOptionalIsoTimestamp(data.lastUitmSyncAt)
+        && isValidIsoTimestamp(data.createdAt)
+        && isValidIsoTimestamp(data.updatedAt);
+    }
+
+    function isValidSlot(data) {
+      return data.keys().hasAll([
+          "ownerId", "source", "sourceRef", "externalKey", "courseCode",
+          "title", "group", "sessionType", "day", "startMin", "endMin",
+          "venue", "lecturer", "weekParity", "startDate", "endDate",
+          "color", "notes", "meetingUrl", "isPrivate", "userLocked",
+          "createdAt", "updatedAt"
+        ])
+        && data.keys().hasOnly([
+          "ownerId", "source", "sourceRef", "externalKey", "courseCode",
+          "title", "group", "sessionType", "day", "startMin", "endMin",
+          "venue", "lecturer", "weekParity", "startDate", "endDate",
+          "color", "notes", "meetingUrl", "isPrivate", "userLocked",
+          "createdAt", "updatedAt"
+        ])
+        && data.ownerId is string && data.ownerId.size() <= 128
+        && isValidSource(data.source)
+        && data.sourceRef is string && data.sourceRef.size() <= 120
+        && data.externalKey is string && data.externalKey.size() <= 200
+        && data.courseCode is string && data.courseCode.size() <= 40
+        && data.title is string && data.title.size() <= 140
+        && data.group is string && data.group.size() <= 60
+        && isValidSessionType(data.sessionType)
+        && data.day is int && data.day >= 0 && data.day <= 6
+        && data.startMin is int && data.startMin >= 0 && data.startMin <= 1439
+        && data.endMin is int && data.endMin >= 1 && data.endMin <= 1440
+        && data.startMin < data.endMin
+        && data.venue is string && data.venue.size() <= 120
+        && data.lecturer is string && data.lecturer.size() <= 140
+        && isValidParity(data.weekParity)
+        && isValidOptionalDate(data.startDate)
+        && isValidOptionalDate(data.endDate)
+        && (data.startDate == "" || data.endDate == "" || data.startDate <= data.endDate)
+        && isValidHexColor(data.color)
+        && data.notes is string && data.notes.size() <= 1000
+        && isValidOptionalUrl(data.meetingUrl)
+        && data.isPrivate is bool
+        && data.userLocked is bool
+        && isValidIsoTimestamp(data.createdAt)
+        && isValidIsoTimestamp(data.updatedAt);
+    }
+
+    function isValidPublishedSite(data) {
+      return data.keys().hasAll([
+          "ownerId", "slug", "siteTitle", "subtitle", "authorLabel",
+          "accentColor", "themeMode", "weekPreset", "publishMode",
+          "allowImport", "isPublished", "createdAt", "updatedAt"
+        ])
+        && data.keys().hasOnly([
+          "ownerId", "slug", "siteTitle", "subtitle", "authorLabel",
+          "accentColor", "themeMode", "weekPreset", "publishMode",
+          "allowImport", "isPublished", "createdAt", "updatedAt"
+        ])
+        && data.ownerId is string && data.ownerId.size() <= 128
+        && isValidSlug(data.slug)
+        && data.siteTitle is string && data.siteTitle.size() >= 1 && data.siteTitle.size() <= 80
+        && data.subtitle is string && data.subtitle.size() <= 200
+        && data.authorLabel is string && data.authorLabel.size() <= 60
+        && isValidHexColor(data.accentColor)
+        && isValidTheme(data.themeMode)
+        && isValidWeekPreset(data.weekPreset)
+        && data.publishMode is string && data.publishMode in ["merged", "custom_only"]
+        && data.allowImport is bool
+        && data.isPublished is bool
+        && isValidIsoTimestamp(data.createdAt)
+        && isValidIsoTimestamp(data.updatedAt);
+    }
+
+    function isValidPublicSlot(data) {
+      return data.keys().hasAll([
+          "ownerId", "courseCode", "title", "group", "sessionType",
+          "day", "startMin", "endMin", "venue", "lecturer", "weekParity",
+          "startDate", "endDate", "color", "notes", "meetingUrl",
+          "source", "createdAt", "updatedAt"
+        ])
+        && data.keys().hasOnly([
+          "ownerId", "courseCode", "title", "group", "sessionType",
+          "day", "startMin", "endMin", "venue", "lecturer", "weekParity",
+          "startDate", "endDate", "color", "notes", "meetingUrl",
+          "source", "createdAt", "updatedAt"
+        ])
+        && data.ownerId is string && data.ownerId.size() <= 128
+        && data.courseCode is string && data.courseCode.size() <= 40
+        && data.title is string && data.title.size() <= 140
+        && data.group is string && data.group.size() <= 60
+        && isValidSessionType(data.sessionType)
+        && data.day is int && data.day >= 0 && data.day <= 6
+        && data.startMin is int && data.startMin >= 0 && data.startMin <= 1439
+        && data.endMin is int && data.endMin >= 1 && data.endMin <= 1440
+        && data.startMin < data.endMin
+        && data.venue is string && data.venue.size() <= 120
+        && data.lecturer is string && data.lecturer.size() <= 140
+        && isValidParity(data.weekParity)
+        && isValidOptionalDate(data.startDate)
+        && isValidOptionalDate(data.endDate)
+        && (data.startDate == "" || data.endDate == "" || data.startDate <= data.endDate)
+        && isValidHexColor(data.color)
+        && data.notes is string && data.notes.size() <= 1000
+        && isValidOptionalUrl(data.meetingUrl)
+        && isValidSource(data.source)
+        && isValidIsoTimestamp(data.createdAt)
+        && isValidIsoTimestamp(data.updatedAt);
+    }
+
+    function siteExists(slug) {
+      return exists(/databases/$(database)/documents/publishedSites/$(slug));
+    }
+
+    function siteData(slug) {
+      return get(/databases/$(database)/documents/publishedSites/$(slug)).data;
+    }
+
+    match /userSettings/{userId} {
+      allow get, delete: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && request.resource.data.ownerId == userId
+        && isValidUserSettings(request.resource.data);
+      allow update: if isOwner(userId)
+        && areImmutableFieldsUnchanged(["ownerId", "createdAt"])
+        && isValidUserSettings(request.resource.data);
+    }
+
+    match /slots/{slotId} {
+      allow get, list, delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidSlot(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && areImmutableFieldsUnchanged(["ownerId", "source", "externalKey", "createdAt"])
+        && isValidSlot(request.resource.data);
+    }
+
+    match /publishedSites/{slug} {
+      allow get: if resource != null
+        && (resource.data.isPublished == true
+          || (isAuthenticated() && resource.data.ownerId == request.auth.uid));
+      allow list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && isValidSlug(slug)
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.slug == slug
+        && isValidPublishedSite(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && areImmutableFieldsUnchanged(["ownerId", "slug", "createdAt"])
+        && isValidPublishedSite(request.resource.data);
+      allow delete: if false;
+
+      match /slots/{slotId} {
+        allow get, list: if siteExists(slug)
+          && resource.data.ownerId == siteData(slug).ownerId
+          && (siteData(slug).isPublished == true
+            || (isAuthenticated() && siteData(slug).ownerId == request.auth.uid));
+        allow create: if isAuthenticated()
+          && siteExists(slug)
+          && siteData(slug).ownerId == request.auth.uid
+          && request.resource.data.ownerId == request.auth.uid
+          && isValidPublicSlot(request.resource.data);
+        allow update: if isAuthenticated()
+          && siteExists(slug)
+          && siteData(slug).ownerId == request.auth.uid
+          && resource.data.ownerId == request.auth.uid
+          && areImmutableFieldsUnchanged(["ownerId", "createdAt"])
+          && isValidPublicSlot(request.resource.data);
+        allow delete: if isAuthenticated()
+          && siteExists(slug)
+          && siteData(slug).ownerId == request.auth.uid
+          && resource.data.ownerId == request.auth.uid;
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

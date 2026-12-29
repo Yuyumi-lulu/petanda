@@ -1,0 +1,19 @@
+{
+  "name": "Petanda — Timetable & Schedule Site",
+  "short_name": "Petanda",
+  "description": "Unify your UiTM timetable and custom schedule website across all devices, even offline.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f7f8fa",
+  "theme_color": "#2563eb",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

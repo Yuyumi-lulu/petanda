@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "1064249297376",
+    "project_id": "total-advice-w4flp",
+    "storage_bucket": "total-advice-w4flp.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1064249297376:android:2d81c397f791ca34840385",
+        "android_client_info": {
+          "package_name": "com.petanda.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "1064249297376-e7vc6vjsla72ith3jnno24jon69t4332.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAz4CKCpcg29kfBzFxjFmXgRYHnYID9Sng"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "1064249297376-e7vc6vjsla72ith3jnno24jon69t4332.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

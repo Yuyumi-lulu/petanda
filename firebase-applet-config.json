@@ -1,0 +1,11 @@
+{
+  "apiKey": "AIzaSyBfzxtrX7CBrAGIbl-5_Co8RJ4jRT9qpL4",
+  "appId": "1:1064249297376:web:bef5cd8cb3cf9dd9840385",
+  "authDomain": "total-advice-w4flp.firebaseapp.com",
+  "messagingSenderId": "1064249297376",
+  "projectId": "total-advice-w4flp",
+  "projectNumber": "1064249297376",
+  "storageBucket": "total-advice-w4flp.firebasestorage.app",
+  "version": "2",
+  "firestoreDatabaseId": "petanda-db"
+}
