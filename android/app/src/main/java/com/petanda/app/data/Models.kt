@@ -362,12 +362,13 @@ data class UserSettings(
     val remindersEnabled: Boolean = true,
     val reminderLeadMinutes: Int = 15,
     val connectionMode: String = "auto", // auto | server | device
+    val ambientGlow: Boolean = true,
     val createdAt: String = "",
     val updatedAt: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("weekPreset", weekPreset)
-        put("theme", theme)
+        put("theme", normalizeThemeId(theme))
         put("timezone", timezone)
         put("saveMatric", saveMatric)
         put("savedMatricNo", if (saveMatric) savedMatricNo else "")
@@ -377,6 +378,7 @@ data class UserSettings(
         put("remindersEnabled", remindersEnabled)
         put("reminderLeadMinutes", reminderLeadMinutes)
         put("connectionMode", normalizeConnectionMode(connectionMode))
+        put("ambientGlow", ambientGlow)
         put("createdAt", createdAt)
         put("updatedAt", updatedAt)
     }
@@ -387,7 +389,7 @@ data class UserSettings(
         return mapOf(
             "ownerId" to uid,
             "weekPreset" to if (weekPreset in listOf("mon_fri", "sun_thu", "full_week")) weekPreset else "mon_fri",
-            "theme" to if (theme in listOf("system", "light", "dark")) theme else "system",
+            "theme" to firestoreThemeBucket(theme),
             "timezone" to "Asia/Kuala_Lumpur",
             "saveMatric" to actualSave,
             "savedMatricNo" to cleanMatric,
@@ -402,7 +404,7 @@ data class UserSettings(
     companion object {
         fun fromJson(obj: JSONObject): UserSettings = UserSettings(
             weekPreset = obj.optString("weekPreset", "mon_fri"),
-            theme = obj.optString("theme", "system"),
+            theme = normalizeThemeId(obj.optString("theme", "system")),
             timezone = obj.optString("timezone", "Asia/Kuala_Lumpur"),
             saveMatric = obj.optBoolean("saveMatric", false),
             savedMatricNo = obj.optString("savedMatricNo", ""),
@@ -412,28 +414,113 @@ data class UserSettings(
             remindersEnabled = obj.optBoolean("remindersEnabled", true),
             reminderLeadMinutes = obj.optInt("reminderLeadMinutes", 15).coerceIn(5, 60),
             connectionMode = normalizeConnectionMode(obj.optString("connectionMode", "auto")),
+            ambientGlow = obj.optBoolean("ambientGlow", true),
             createdAt = obj.optString("createdAt", ""),
             updatedAt = obj.optString("updatedAt", ""),
         )
 
-        fun fromMap(map: Map<String, Any?>, local: UserSettings): UserSettings = local.copy(
-            weekPreset = map["weekPreset"] as? String ?: local.weekPreset,
-            theme = map["theme"] as? String ?: local.theme,
-            timezone = map["timezone"] as? String ?: local.timezone,
-            saveMatric = map["saveMatric"] as? Boolean ?: local.saveMatric,
-            savedMatricNo = map["savedMatricNo"] as? String ?: local.savedMatricNo,
-            lastCampusCode = map["lastCampusCode"] as? String ?: local.lastCampusCode,
-            lastFacultyCode = map["lastFacultyCode"] as? String ?: local.lastFacultyCode,
-            lastUitmSyncAt = map["lastUitmSyncAt"] as? String ?: local.lastUitmSyncAt,
-            createdAt = map["createdAt"] as? String ?: local.createdAt,
-            updatedAt = map["updatedAt"] as? String ?: local.updatedAt,
-        )
+        fun fromMap(map: Map<String, Any?>, local: UserSettings): UserSettings {
+            val remoteTheme = map["theme"] as? String
+            val resolvedTheme = when {
+                local.theme !in listOf("system", "light", "dark") -> normalizeThemeId(local.theme)
+                remoteTheme != null -> normalizeThemeId(remoteTheme)
+                else -> normalizeThemeId(local.theme)
+            }
+            return local.copy(
+                weekPreset = map["weekPreset"] as? String ?: local.weekPreset,
+                theme = resolvedTheme,
+                timezone = map["timezone"] as? String ?: local.timezone,
+                saveMatric = map["saveMatric"] as? Boolean ?: local.saveMatric,
+                savedMatricNo = map["savedMatricNo"] as? String ?: local.savedMatricNo,
+                lastCampusCode = map["lastCampusCode"] as? String ?: local.lastCampusCode,
+                lastFacultyCode = map["lastFacultyCode"] as? String ?: local.lastFacultyCode,
+                lastUitmSyncAt = map["lastUitmSyncAt"] as? String ?: local.lastUitmSyncAt,
+                createdAt = map["createdAt"] as? String ?: local.createdAt,
+                updatedAt = map["updatedAt"] as? String ?: local.updatedAt,
+            )
+        }
     }
+}
+
+private val VALID_THEME_IDS = setOf(
+    "oled", "cyber", "emerald_oled", "system", "dark",
+    "light", "sunset", "matcha", "kopi", "sakura",
+)
+
+fun normalizeThemeId(raw: String): String {
+    val clean = raw.lowercase(Locale.ROOT).trim()
+    return if (clean in VALID_THEME_IDS) clean else "system"
+}
+
+fun firestoreThemeBucket(themeId: String): String = when (normalizeThemeId(themeId)) {
+    "system" -> "system"
+    "dark", "oled", "cyber", "emerald_oled", "sunset" -> "dark"
+    else -> "light"
 }
 
 fun normalizeConnectionMode(raw: String): String = when (raw.lowercase(Locale.ROOT).trim()) {
     "server", "device" -> raw.lowercase(Locale.ROOT).trim()
     else -> "auto"
+}
+
+private fun slotMatchesParityAndDate(slot: ScheduleSlot, parity: String, dateStr: String): Boolean {
+    if (slot.weekParity.isNotEmpty() && slot.weekParity != "all" && parity.isNotEmpty() && slot.weekParity != parity) {
+        return false
+    }
+    if (dateStr.isNotEmpty()) {
+        if (slot.startDate.isNotEmpty() && dateStr < slot.startDate) return false
+        if (slot.endDate.isNotEmpty() && dateStr > slot.endDate) return false
+    }
+    return true
+}
+
+fun findNowAndNextKotlin(slots: List<ScheduleSlot>, now: MalaysiaNow): NowNextResult {
+    val todaySlots = slots.filter { s ->
+        s.day == now.day &&
+            s.startMin < s.endMin &&
+            s.endMin <= 1440 &&
+            slotMatchesParityAndDate(s, now.parity, now.dateStr)
+    }.sortedWith(compareBy({ it.startMin }, { it.endMin }))
+
+    val current = todaySlots.firstOrNull { s ->
+        s.startMin <= now.minuteOfDay && now.minuteOfDay < s.endMin
+    }
+    val nextToday = todaySlots.firstOrNull { s -> s.startMin > now.minuteOfDay }
+
+    if (current != null || nextToday != null) {
+        return NowNextResult(
+            current = current,
+            next = nextToday,
+            nextDayOffset = if (nextToday != null) 0 else null,
+            nextDayLabel = if (nextToday != null) "Today" else null,
+        )
+    }
+
+    val baseDate = now.zoned.toLocalDate()
+    for (offset in 1..7) {
+        val candidateDate = baseDate.plusDays(offset.toLong())
+        val targetDay = (now.day + offset) % 7
+        val dateStr = String.format(Locale.US, "%04d-%02d-%02d", candidateDate.year, candidateDate.monthValue, candidateDate.dayOfMonth)
+        val weekNum = candidateDate.get(WeekFields.ISO.weekOfWeekBasedYear())
+        val parity = if (weekNum % 2 == 1) "odd" else "even"
+        val dayMatches = slots.filter { s ->
+            s.day == targetDay &&
+                s.startMin < s.endMin &&
+                s.endMin <= 1440 &&
+                slotMatchesParityAndDate(s, parity, dateStr)
+        }.sortedWith(compareBy({ it.startMin }, { it.endMin }))
+        val first = dayMatches.firstOrNull()
+        if (first != null) {
+            return NowNextResult(
+                current = null,
+                next = first,
+                nextDayOffset = offset,
+                nextDayLabel = if (offset == 1) "Tomorrow" else DAY_NAMES[targetDay],
+            )
+        }
+    }
+
+    return NowNextResult()
 }
 
 data class PublishedSite(

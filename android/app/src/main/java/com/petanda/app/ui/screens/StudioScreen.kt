@@ -70,7 +70,7 @@ fun StudioScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 6.dp, bottom = 96.dp),
+        contentPadding = PaddingValues(top = 6.dp, bottom = 124.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {

@@ -14,11 +14,11 @@ App-first timetable companion for **UiTM students** — combining MyStudent matr
   - `src/export.rs` — RFC 5545 `.ics` calendar exporter and HTML helper.
 - **API & Download Server (`src/main.rs`, `static/index.html`)**: Axum 0.8 + pure-Rust TLS binary serving `/api/health`, `/api/uitm/{health,campuses,faculties,subjects,groups,matric,generate}`, `/download/petanda.apk`, and a minimal APK download & status landing page.
 - **Android JNI Bridge (`petanda-android-jni/`)**: Exposes the shared Rust core as `libpetanda_jni.so` (`arm64-v8a` & `armeabi-v7a`).
-- **Native Android App (`android/`)**: Kotlin + Jetpack Compose + Material 3 app with 4 tabs:
-  - **Schedule** — Editorial time-of-day live hero card (progress bar & countdown), interactive day-strip with colored dots, vertical timeline with automatic free-gap cards, weekly visual grid, and upgraded quick-add/edit sheet.
+- **Native Android App (`android/`)**: Kotlin + Jetpack Compose + Material 3 app (`v1.2.0`) with a floating pill dock, 1-tap quick theme switcher, **10 curated themes** (including `Pure OLED`, `Cyber OLED`, `Emerald OLED`, `Midnight Ink`, `Alabaster Studio`, `Sunset Shah Alam`, `Matcha Latte`, `Kopi Susu`, `Sakura Blush`, and `Auto System`), and 4 tabs:
+  - **Schedule** — Animated live hero card with ambient glow & breathing pulse, weekly insights bento tiles, interactive day-strip with colored dots, vertical timeline with automatic free-gap cards, weekly visual grid, and upgraded quick-add/edit sheet.
   - **Generator** — Live server/iCRESS status strip, MyStudent matric auto-fetch, UiTM iCRESS + custom course pool, clash-free generator with 4 ranking strategies, option switcher, and mini weekly grid preview.
-  - **Studio** — Native `1080×2400` lock-screen wallpaper renderer with 6 themes, live phone preview, gallery save (`Pictures/Petanda`), PNG share, `.ics` export, and JSON backup/restore.
-  - **Settings** — Week preset, appearance, class reminders, home-screen widget refresh, dual-path connection mode (`Auto` / `Server First` / `On-Device`) with server test, saved matric control, and optional Google Sign-In cloud sync (`petanda-db`).
+  - **Studio** — Native `1080×2400` lock-screen wallpaper renderer with 8 themes (including `Pure OLED Black` & `Sakura Blush`), live phone preview, gallery save (`Pictures/Petanda`), PNG share, `.ics` export, and JSON backup/restore.
+  - **Settings** — 10-theme visual gallery, ambient glow toggle, **live 2×2 home-screen widget preview** & 1-tap Pin button (auto-updating at exact class start/end transitions with class name, time, location & lecturer), week preset, class reminders, dual-path connection mode (`Auto` / `Server First` / `On-Device`) with server test, saved matric control, and optional Google Sign-In cloud sync (`petanda-db`).
 
 ## Building from Source
 

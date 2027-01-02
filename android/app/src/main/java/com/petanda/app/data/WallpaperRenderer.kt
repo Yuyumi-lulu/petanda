@@ -31,6 +31,18 @@ data class WallpaperPalette(
 
 val WALLPAPER_PALETTES = listOf(
     WallpaperPalette(
+        id = "oled",
+        name = "Pure OLED Black",
+        bgTop = Color.parseColor("#000000"),
+        bgBottom = Color.parseColor("#070912"),
+        cardBg = Color.parseColor("#0C0E16"),
+        gridLine = Color.parseColor("#1C2030"),
+        titleColor = Color.parseColor("#F4F6FA"),
+        mutedColor = Color.parseColor("#94A3B8"),
+        accent = Color.parseColor("#6E8BFF"),
+        pillBg = Color.parseColor("#151926"),
+    ),
+    WallpaperPalette(
         id = "midnight",
         name = "Midnight Ink",
         bgTop = Color.parseColor("#0B0F1A"),
@@ -102,12 +114,24 @@ val WALLPAPER_PALETTES = listOf(
         accent = Color.parseColor("#A46233"),
         pillBg = Color.parseColor("#E8DAC8"),
     ),
+    WallpaperPalette(
+        id = "sakura",
+        name = "Sakura Blush",
+        bgTop = Color.parseColor("#FDF4F7"),
+        bgBottom = Color.parseColor("#F5E2EA"),
+        cardBg = Color.parseColor("#FFFFFF"),
+        gridLine = Color.parseColor("#EBD0DC"),
+        titleColor = Color.parseColor("#321622"),
+        mutedColor = Color.parseColor("#7D5364"),
+        accent = Color.parseColor("#D9467A"),
+        pillBg = Color.parseColor("#FCE2EB"),
+    ),
 )
 
 data class WallpaperOptions(
     val title: String = "My Timetable",
     val subtitle: String = "UiTM Semester Schedule",
-    val paletteId: String = "midnight",
+    val paletteId: String = "oled",
     val weekPreset: String = "mon_fri",
     val showVenue: Boolean = true,
     val showLecturer: Boolean = false,

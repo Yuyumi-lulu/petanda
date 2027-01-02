@@ -2,12 +2,18 @@ package com.petanda.app.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -19,12 +25,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.FreeBreakfast
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Today
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
@@ -32,8 +40,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,9 +51,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.petanda.app.data.*
 import com.petanda.app.ui.UiState
+import com.petanda.app.ui.theme.LocalAppThemeSpec
 import com.petanda.app.ui.theme.parseHexColor
+import com.petanda.app.ui.theme.themeHeroBrush
 import com.petanda.app.ui.theme.timeOfDayGreeting
-import com.petanda.app.ui.theme.timeOfDayHeroBrush
+import kotlinx.coroutines.delay
 
 private sealed interface TimelineEntry {
     data class DayHeader(val day: Int, val count: Int, val totalMin: Int, val isToday: Boolean) : TimelineEntry
@@ -58,21 +70,26 @@ fun ScheduleScreen(
     onSaveSlot: (ScheduleSlot) -> Unit,
     onDeleteSlot: (String) -> Unit,
     onOpenGeneratorTab: () -> Unit,
+    onTickRefresh: () -> Unit = {},
 ) {
     var sourceFilter by remember { mutableStateOf("all") }
     var parityFilter by remember { mutableStateOf("all") }
-    var viewMode by remember { mutableStateOf("timeline") } // timeline | grid
-    var selectedDay by remember { mutableStateOf<Int?>(null) } // null = All
+    var viewMode by remember { mutableStateOf("timeline") }
+    var selectedDay by remember { mutableStateOf<Int?>(null) }
     var editingSlot by remember { mutableStateOf<ScheduleSlot?>(null) }
     var showEditor by remember { mutableStateOf(false) }
 
-    val isDark = when (state.settings.theme) {
-        "dark" -> true
-        "light" -> false
-        else -> isSystemInDarkTheme()
+    var tickNow by remember { mutableStateOf(getMalaysiaNow()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            tickNow = getMalaysiaNow()
+            onTickRefresh()
+        }
     }
 
-    val now = remember(state.slots) { getMalaysiaNow() }
+    val spec = LocalAppThemeSpec.current
+    val now = tickNow
     val filtered = remember(state.slots, sourceFilter, parityFilter) {
         state.slots.filter { s ->
             val srcOk = sourceFilter == "all" || sourceCategory(s.source) == sourceFilter
@@ -86,6 +103,12 @@ fun ScheduleScreen(
 
     val todaySlots = remember(filtered, now.day) {
         filtered.filter { it.day == now.day }.sortedBy { it.startMin }
+    }
+    val weeklyTotalMin = remember(filtered) {
+        filtered.sumOf { (it.endMin - it.startMin).coerceAtLeast(0) }
+    }
+    val freeDaysCount = remember(days, filtered) {
+        days.count { d -> filtered.none { it.day == d } }
     }
 
     val timelineEntries = remember(filtered, days, selectedDay, now.day) {
@@ -130,6 +153,7 @@ fun ScheduleScreen(
                     )
                     showEditor = true
                 },
+                modifier = Modifier.navigationBarsPadding().padding(bottom = 76.dp),
                 icon = { Icon(Icons.Default.Add, contentDescription = null) },
                 text = { Text("Add", fontWeight = FontWeight.SemiBold) },
                 containerColor = MaterialTheme.colorScheme.primary,
@@ -143,13 +167,15 @@ fun ScheduleScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(top = 6.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(top = 6.dp, bottom = 160.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (state.showingSamples) {
                 item {
                     Surface(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f), RoundedCornerShape(16.dp)),
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.primaryContainer,
                     ) {
@@ -181,14 +207,14 @@ fun ScheduleScreen(
                 }
             }
 
-            // Editorial Time-of-Day Live Hero Card
+            // Editorial Time-of-Day / OLED Live Hero Card
             item {
                 EditorialHeroCard(
                     nowNext = state.nowNext,
                     now = now,
                     todayCount = todaySlots.size,
                     todayMinutes = todaySlots.sumOf { (it.endMin - it.startMin).coerceAtLeast(0) },
-                    isDark = isDark,
+                    ambientGlow = state.settings.ambientGlow || spec.isOled,
                     onCardClick = { target ->
                         if (target != null) {
                             editingSlot = target
@@ -196,6 +222,36 @@ fun ScheduleScreen(
                         }
                     },
                 )
+            }
+
+            // Weekly Insights Bento Row
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    InsightBentoTile(
+                        icon = Icons.Default.Today,
+                        value = "${todaySlots.size}",
+                        label = "Today",
+                        accent = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    InsightBentoTile(
+                        icon = Icons.Default.Schedule,
+                        value = formatGapDuration(weeklyTotalMin),
+                        label = "Per Week",
+                        accent = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    InsightBentoTile(
+                        icon = Icons.Default.EventAvailable,
+                        value = "$freeDaysCount day${if (freeDaysCount == 1) "" else "s"}",
+                        label = "Free",
+                        accent = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
 
             // Conflict Banner
@@ -297,7 +353,6 @@ fun ScheduleScreen(
             }
 
             if (viewMode == "timeline") {
-                // Interactive Day Strip with colored dots
                 item {
                     Row(
                         modifier = Modifier
@@ -330,7 +385,10 @@ fun ScheduleScreen(
                 if (timelineEntries.isEmpty() || (selectedDay != null && timelineEntries.size == 1 && timelineEntries[0] is TimelineEntry.DayHeader)) {
                     item {
                         Card(
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp)
+                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp)),
                             shape = RoundedCornerShape(20.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         ) {
@@ -381,7 +439,7 @@ fun ScheduleScreen(
                                         if (entry.isToday) {
                                             Surface(
                                                 shape = CircleShape,
-                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
                                             ) {
                                                 Text(
                                                     "TODAY",
@@ -421,7 +479,6 @@ fun ScheduleScreen(
                     }
                 }
             } else {
-                // Weekly Visual Grid
                 item {
                     WeeklyGridView(
                         days = days,
@@ -455,40 +512,98 @@ fun ScheduleScreen(
 }
 
 @Composable
+private fun InsightBentoTile(
+    icon: ImageVector,
+    value: String,
+    label: String,
+    accent: Color,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp)),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(14.dp))
+                Text(label, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Medium)
+            }
+            Text(
+                value,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
 private fun EditorialHeroCard(
     nowNext: NowNextResult,
     now: MalaysiaNow,
     todayCount: Int,
     todayMinutes: Int,
-    isDark: Boolean,
+    ambientGlow: Boolean,
     onCardClick: (ScheduleSlot?) -> Unit,
 ) {
-    val brush = timeOfDayHeroBrush(now.minuteOfDay, isDark)
+    val spec = LocalAppThemeSpec.current
+    val brush = themeHeroBrush(spec, now.minuteOfDay)
     val greeting = timeOfDayGreeting(now.minuteOfDay)
     val activeSlot = nowNext.current
     val nextSlot = nowNext.next
-
     val clickableTarget = activeSlot ?: nextSlot
+
+    val infiniteTransition = rememberInfiniteTransition(label = "live_pulse")
+    val pulseScale by infiniteTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.65f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1100, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "pulse_scale",
+    )
+    val pulseAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.7f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1100, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "pulse_alpha",
+    )
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(26.dp))
             .background(brush)
+            .border(1.dp, spec.heroBorder, RoundedCornerShape(26.dp))
             .clickable(enabled = clickableTarget != null) { onCardClick(clickableTarget) },
     ) {
-        // Subtle editorial rings
-        Canvas(modifier = Modifier.matchParentSize()) {
-            drawCircle(
-                color = Color.White.copy(alpha = 0.08f),
-                radius = size.height * 0.85f,
-                center = Offset(size.width * 0.92f, size.height * 0.1f),
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = 0.05f),
-                radius = size.height * 0.5f,
-                center = Offset(size.width * 0.78f, size.height * 0.95f),
-            )
+        if (ambientGlow) {
+            Canvas(modifier = Modifier.matchParentSize()) {
+                val glowColor = if (spec.isOled) spec.swatchAccent else Color.White
+                drawCircle(
+                    color = glowColor.copy(alpha = if (spec.isOled) 0.14f else 0.08f),
+                    radius = size.height * 0.85f,
+                    center = Offset(size.width * 0.90f, size.height * 0.12f),
+                )
+                drawCircle(
+                    color = glowColor.copy(alpha = if (spec.isOled) 0.08f else 0.05f),
+                    radius = size.height * 0.55f,
+                    center = Offset(size.width * 0.16f, size.height * 0.95f),
+                )
+            }
         }
 
         Column(
@@ -504,12 +619,12 @@ private fun EditorialHeroCard(
             ) {
                 Text(
                     "$greeting · ${DAY_SHORT[now.day]} ${now.timeLabel}",
-                    color = Color.White.copy(alpha = 0.82f),
+                    color = Color.White.copy(alpha = 0.84f),
                     style = MaterialTheme.typography.labelMedium,
                 )
                 Surface(
                     shape = CircleShape,
-                    color = Color.White.copy(alpha = 0.18f),
+                    color = Color.White.copy(alpha = 0.16f),
                 ) {
                     Text(
                         "${now.parity.uppercase()} WK",
@@ -531,18 +646,38 @@ private fun EditorialHeroCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Surface(shape = CircleShape, color = Color(0xFF22C55E)) {
-                        Text(
-                            "LIVE NOW",
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            color = Color.White,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
+                    Surface(shape = CircleShape, color = Color(0xFF22C55E).copy(alpha = 0.22f)) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(modifier = Modifier.size(10.dp), contentAlignment = Alignment.Center) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .scale(pulseScale)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF4ADE80).copy(alpha = pulseAlpha)),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF4ADE80)),
+                                )
+                            }
+                            Text(
+                                "LIVE NOW",
+                                color = Color(0xFFDCFCE7),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
                     }
                     Text(
                         "${left}m left",
-                        color = Color.White.copy(alpha = 0.9f),
+                        color = Color.White.copy(alpha = 0.92f),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -558,7 +693,7 @@ private fun EditorialHeroCard(
                     if (activeSlot.title.isNotBlank() && activeSlot.courseCode.isNotBlank()) {
                         Text(
                             activeSlot.title,
-                            color = Color.White.copy(alpha = 0.88f),
+                            color = Color.White.copy(alpha = 0.9f),
                             style = MaterialTheme.typography.bodyMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -569,18 +704,20 @@ private fun EditorialHeroCard(
                 LinearProgressIndicator(
                     progress = { progress },
                     modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
-                    color = Color.White,
-                    trackColor = Color.White.copy(alpha = 0.25f),
+                    color = if (spec.isOled) spec.swatchAccent else Color.White,
+                    trackColor = Color.White.copy(alpha = 0.22f),
                 )
 
                 Text(
                     listOfNotNull(
                         "${minToTime12(activeSlot.startMin)} – ${minToTime12(activeSlot.endMin)}",
                         activeSlot.venue.ifBlank { null },
-                        activeSlot.group.ifBlank { null },
+                        activeSlot.lecturer.ifBlank { null },
                     ).joinToString(" · "),
-                    color = Color.White.copy(alpha = 0.86f),
+                    color = Color.White.copy(alpha = 0.88f),
                     style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             } else if (nextSlot != null) {
                 val countdownText = if (nowNext.nextDayOffset == 0) {
@@ -589,7 +726,7 @@ private fun EditorialHeroCard(
                 } else {
                     "${nowNext.nextDayLabel ?: "Upcoming"} · ${minToTime12(nextSlot.startMin)}"
                 }
-                Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.18f)) {
+                Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.16f)) {
                     Text(
                         "UP NEXT · $countdownText",
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
@@ -608,7 +745,7 @@ private fun EditorialHeroCard(
                     if (nextSlot.title.isNotBlank() && nextSlot.courseCode.isNotBlank()) {
                         Text(
                             nextSlot.title,
-                            color = Color.White.copy(alpha = 0.88f),
+                            color = Color.White.copy(alpha = 0.9f),
                             style = MaterialTheme.typography.bodyMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -624,14 +761,19 @@ private fun EditorialHeroCard(
                         listOfNotNull(
                             "${minToTime12(nextSlot.startMin)} – ${minToTime12(nextSlot.endMin)}",
                             nextSlot.venue.ifBlank { null },
+                            nextSlot.lecturer.ifBlank { null },
                         ).joinToString(" · "),
-                        color = Color.White.copy(alpha = 0.86f),
+                        color = Color.White.copy(alpha = 0.88f),
                         style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
                     if (todayCount > 0) {
+                        Spacer(Modifier.width(8.dp))
                         Text(
-                            "Today: $todayCount · ${formatGapDuration(todayMinutes)}",
-                            color = Color.White.copy(alpha = 0.82f),
+                            "Today ${formatGapDuration(todayMinutes)}",
+                            color = Color.White.copy(alpha = 0.78f),
                             style = MaterialTheme.typography.labelSmall,
                         )
                     }
@@ -656,7 +798,7 @@ private fun EditorialHeroCard(
 @Composable
 private fun ModeTogglePill(
     active: Boolean,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     onClick: () -> Unit,
 ) {
@@ -696,17 +838,29 @@ private fun DayStripPill(
     isToday: Boolean,
     onClick: () -> Unit,
 ) {
-    val bg = when {
-        selected -> MaterialTheme.colorScheme.primary
-        isToday -> MaterialTheme.colorScheme.primaryContainer
-        else -> MaterialTheme.colorScheme.surface
-    }
-    val fg = when {
-        selected -> MaterialTheme.colorScheme.onPrimary
-        isToday -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.onSurface
-    }
-    val borderColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+    val bg by animateColorAsState(
+        when {
+            selected -> MaterialTheme.colorScheme.primary
+            isToday -> MaterialTheme.colorScheme.primaryContainer
+            else -> MaterialTheme.colorScheme.surface
+        },
+        animationSpec = tween(180),
+        label = "day_bg",
+    )
+    val fg by animateColorAsState(
+        when {
+            selected -> MaterialTheme.colorScheme.onPrimary
+            isToday -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.onSurface
+        },
+        animationSpec = tween(180),
+        label = "day_fg",
+    )
+    val borderColor by animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+        animationSpec = tween(180),
+        label = "day_border",
+    )
 
     Column(
         modifier = Modifier
@@ -733,7 +887,7 @@ private fun DayStripPill(
                         modifier = Modifier
                             .size(5.dp)
                             .clip(CircleShape)
-                            .background(if (selected) Color.White.copy(alpha = 0.9f) else c),
+                            .background(if (selected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f) else c),
                     )
                 }
             }
@@ -764,9 +918,11 @@ private fun FreeGapCard(gap: TimelineEntry.FreeGap) {
             )
         }
         Surface(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(0.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp)),
             shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -811,7 +967,6 @@ private fun TimelineClassCard(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Timeline Node
         Box(
             modifier = Modifier.width(12.dp),
             contentAlignment = Alignment.Center,
@@ -821,7 +976,7 @@ private fun TimelineClassCard(
                     modifier = Modifier
                         .size(12.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF22C55E).copy(alpha = 0.25f)),
+                        .background(Color(0xFF22C55E).copy(alpha = 0.28f)),
                 )
             }
             Box(
@@ -832,13 +987,12 @@ private fun TimelineClassCard(
             )
         }
 
-        // Card Body
-        val borderColor = if (isClash) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline
+        val borderColor = if (isClash) MaterialTheme.colorScheme.error else if (isLive) Color(0xFF22C55E).copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
-                .border(if (isClash) 1.5.dp else 1.dp, borderColor, RoundedCornerShape(18.dp))
+                .border(if (isClash || isLive) 1.5.dp else 1.dp, borderColor, RoundedCornerShape(18.dp))
                 .clickable(onClick = onClick),
             color = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(18.dp),
@@ -868,7 +1022,7 @@ private fun TimelineClassCard(
                             if (slot.courseCode.isNotBlank()) {
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = accent.copy(alpha = 0.14f),
+                                    color = accent.copy(alpha = 0.16f),
                                 ) {
                                     Text(
                                         slot.courseCode,
@@ -1044,7 +1198,6 @@ private fun WeeklyGridView(
     ) {
         Column(modifier = Modifier.padding(vertical = 10.dp)) {
             Row(modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                // Time Axis
                 Column(modifier = Modifier.width(axisWidth).padding(top = 32.dp)) {
                     for (h in startHour until endHour) {
                         Box(
@@ -1060,7 +1213,6 @@ private fun WeeklyGridView(
                     }
                 }
 
-                // Day Columns
                 days.forEach { d ->
                     val dSlots = slots.filter { it.day == d && it.startMin < it.endMin }
                     Column(modifier = Modifier.width(dayColWidth)) {
@@ -1088,7 +1240,6 @@ private fun WeeklyGridView(
                                 .fillMaxWidth()
                                 .border(0.5.dp, MaterialTheme.colorScheme.outline),
                         ) {
-                            // Hour dividers
                             for (h in 1 until (endHour - startHour)) {
                                 Box(
                                     modifier = Modifier
