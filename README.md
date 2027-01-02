@@ -1,28 +1,28 @@
 # Petanda
 
-Lightweight timetable app unifying **UiTM schedules** (MyStudent matric fetch + iCRESS browser) and **custom user-built timetable websites** (`/site/{slug}`), powered by a shared Rust core across both Web (PWA) and native Android.
+App-first timetable companion for **UiTM students** — combining MyStudent matric auto-fetch, an iCRESS course browser, a **clash-free timetable generator**, a **1080×2400 lock-screen wallpaper studio**, home-screen widget, and class reminders, powered by a shared Rust core running both on-device (Android JNI) and on the Petanda API server.
 
 ## Links
-- **Live Web App (PWA):** https://petanda-1064249297376.asia-southeast1.run.app
-- **Direct Android APK Download:** https://petanda-1064249297376.asia-southeast1.run.app/download/petanda.apk
+- **Android APK Download & API Host:** https://petanda-1064249297376.asia-southeast1.run.app
+- **Direct APK Download:** https://petanda-1064249297376.asia-southeast1.run.app/download/petanda.apk
+- **API Health:** https://petanda-1064249297376.asia-southeast1.run.app/api/health
 
 ## Architecture
 - **Shared Rust Core (`src/`)**:
-  - `src/uitm.rs` — UiTM MyStudent JSON & iCRESS ColdFusion HTML fetcher/parser with Malay/English day parsing, `14:00 PM` time normalization, TTL caching, and SSRF guards.
-  - `src/schedule.rs` — Conflict detection (respecting odd/even weeks and date ranges), live Now/Next resolution (`Asia/Kuala_Lumpur`), and non-destructive merge preserving user locks/overrides.
-  - `src/export.rs` — XSS-escaped standalone HTML generator and RFC 5545 `.ics` calendar exporter.
-- **Web Server (`src/main.rs`, `static/`)**: Axum 0.8 + pure-Rust TLS binary serving the offline-first PWA, `/site/{slug}` public pages, and `/download/petanda.apk`.
+  - `src/uitm.rs` — UiTM MyStudent JSON parser (supports date-keyed objects and arrays, merging non-null rooms/lecturers across dates, with retries) and iCRESS ColdFusion HTML parser (cached landing page, `id -> name` hidden field mapping, `course` search, Shah Alam `HEP`/`APB`/`CITU` fallback, and clean lecturer/program parsing).
+  - `src/schedule.rs` — Clash-free backtracking timetable generator (`balanced`, `compact`, `no_early`, `minimal_gaps`), conflict detection (respecting odd/even weeks and date ranges), live Now/Next resolution (`Asia/Kuala_Lumpur`), and non-destructive merge preserving locked/custom classes.
+  - `src/export.rs` — RFC 5545 `.ics` calendar exporter and HTML helper.
+- **API & Download Server (`src/main.rs`, `static/index.html`)**: Axum 0.8 + pure-Rust TLS binary serving `/api/health`, `/api/uitm/{health,campuses,faculties,subjects,groups,matric,generate}`, `/download/petanda.apk`, and a minimal APK download & status landing page.
 - **Android JNI Bridge (`petanda-android-jni/`)**: Exposes the shared Rust core as `libpetanda_jni.so` (`arm64-v8a` & `armeabi-v7a`).
-- **Native Android App (`android/`)**: Kotlin + Jetpack Compose + Material 3 app featuring:
-  - Direct on-device UiTM importing (MyStudent matric auto-fetch & iCRESS course browser)
-  - Offline-first storage + Firestore (`petanda-db`) & `/site/{slug}` sync
-  - Home-screen widget showing live Current / Next class
-  - Local class reminder notifications (`5 / 10 / 15 / 30` min before class, odd/even week aware)
-  - In-app website builder, deep links for `/site/{slug}`, and offline HTML/`.ics` Share Sheet exports
+- **Native Android App (`android/`)**: Kotlin + Jetpack Compose + Material 3 app with 4 tabs:
+  - **Schedule** — Editorial time-of-day live hero card (progress bar & countdown), interactive day-strip with colored dots, vertical timeline with automatic free-gap cards, weekly visual grid, and upgraded quick-add/edit sheet.
+  - **Generator** — Live server/iCRESS status strip, MyStudent matric auto-fetch, UiTM iCRESS + custom course pool, clash-free generator with 4 ranking strategies, option switcher, and mini weekly grid preview.
+  - **Studio** — Native `1080×2400` lock-screen wallpaper renderer with 6 themes, live phone preview, gallery save (`Pictures/Petanda`), PNG share, `.ics` export, and JSON backup/restore.
+  - **Settings** — Week preset, appearance, class reminders, home-screen widget refresh, dual-path connection mode (`Auto` / `Server First` / `On-Device`) with server test, saved matric control, and optional Google Sign-In cloud sync (`petanda-db`).
 
 ## Building from Source
 
-### Web Server & Unit Tests
+### Server & Unit Tests
 ```bash
 cargo test
 cargo build --release
@@ -39,8 +39,8 @@ rustup target add aarch64-linux-android armv7-linux-androideabi
 gradle --project-dir android testDebugUnitTest assembleRelease
 ```
 
-### Firebase Android Sign-In
-To enable native Google Sign-In cloud sync for a release-signed APK, add your keystore's **SHA-1** fingerprint to the Android app (`com.petanda.app`) in Firebase Console → Project Settings. Offline timetable management, UiTM importing, classmate `/site/{slug}` viewing/importing, widgets, reminders, and exports work out of the box without sign-in.
+### Optional Google Sign-In
+To enable native Google Sign-In cloud sync for a release-signed APK, add your keystore's **SHA-1** fingerprint to the Android app (`com.petanda.app`) in Firebase Console → Project Settings. All offline timetable features, MyStudent/iCRESS importing, clash-free generation, wallpaper studio, widgets, reminders, and JSON/.ics exports work without sign-in.
 
 ## Security Rules
-Firestore rules are located in `firestore.rules` (enforcing strictly owner-only private settings and slots, public reads only on `isPublished == true` sites with matching `ownerId`, and full schema/size validation). Review before broad production sharing.
+Firestore rules live in `firestore.rules` (owner-only settings and slots, full schema/size validation).

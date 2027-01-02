@@ -79,6 +79,17 @@ fun formatDuration(startMin: Int, endMin: Int): String {
     }
 }
 
+fun formatGapDuration(minutes: Int): String {
+    val diff = minutes.coerceAtLeast(0)
+    val h = diff / 60
+    val m = diff % 60
+    return when {
+        h > 0 && m > 0 -> "${h}h ${m}m"
+        h > 0 -> "${h}h"
+        else -> "${m}m"
+    }
+}
+
 fun getDaysForPreset(preset: String): List<Int> = when (preset) {
     "sun_thu" -> listOf(0, 1, 2, 3, 4)
     "full_week" -> listOf(1, 2, 3, 4, 5, 6, 0)
@@ -350,6 +361,7 @@ data class UserSettings(
     val lastUitmSyncAt: String = "",
     val remindersEnabled: Boolean = true,
     val reminderLeadMinutes: Int = 15,
+    val connectionMode: String = "auto", // auto | server | device
     val createdAt: String = "",
     val updatedAt: String = "",
 ) {
@@ -364,6 +376,7 @@ data class UserSettings(
         put("lastUitmSyncAt", lastUitmSyncAt)
         put("remindersEnabled", remindersEnabled)
         put("reminderLeadMinutes", reminderLeadMinutes)
+        put("connectionMode", normalizeConnectionMode(connectionMode))
         put("createdAt", createdAt)
         put("updatedAt", updatedAt)
     }
@@ -398,6 +411,7 @@ data class UserSettings(
             lastUitmSyncAt = obj.optString("lastUitmSyncAt", ""),
             remindersEnabled = obj.optBoolean("remindersEnabled", true),
             reminderLeadMinutes = obj.optInt("reminderLeadMinutes", 15).coerceIn(5, 60),
+            connectionMode = normalizeConnectionMode(obj.optString("connectionMode", "auto")),
             createdAt = obj.optString("createdAt", ""),
             updatedAt = obj.optString("updatedAt", ""),
         )
@@ -415,6 +429,11 @@ data class UserSettings(
             updatedAt = map["updatedAt"] as? String ?: local.updatedAt,
         )
     }
+}
+
+fun normalizeConnectionMode(raw: String): String = when (raw.lowercase(Locale.ROOT).trim()) {
+    "server", "device" -> raw.lowercase(Locale.ROOT).trim()
+    else -> "auto"
 }
 
 data class PublishedSite(
@@ -515,6 +534,21 @@ data class NormalizedSlotItem(
     val lecturer: String,
     val externalKey: String,
 ) {
+    fun toNormalizedJson(): JSONObject = JSONObject(rawJson.toString()).apply {
+        put("course_code", courseCode)
+        put("title", title)
+        put("group", group)
+        put("session_type", normalizeSessionType(sessionType))
+        put("day", day.coerceIn(0, 6))
+        put("start_min", startMin.coerceIn(0, 1439))
+        put("end_min", endMin.coerceIn((startMin + 1).coerceAtMost(1440), 1440))
+        put("venue", venue)
+        put("lecturer", lecturer)
+        put("external_key", externalKey)
+        if (!has("source")) put("source", "custom")
+        if (!has("source_ref")) put("source_ref", "Generator")
+    }
+
     companion object {
         fun fromJson(obj: JSONObject): NormalizedSlotItem = NormalizedSlotItem(
             rawJson = obj,
@@ -532,7 +566,122 @@ data class NormalizedSlotItem(
     }
 }
 
-data class GroupBundle(val group: String, val sessions: List<NormalizedSlotItem>)
+data class GroupBundle(val group: String, val sessions: List<NormalizedSlotItem>) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("group", group)
+        put("sessions", JSONArray().apply { sessions.forEach { put(it.toNormalizedJson()) } })
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): GroupBundle {
+            val arr = obj.optJSONArray("sessions") ?: JSONArray()
+            val list = buildList {
+                for (i in 0 until arr.length()) add(NormalizedSlotItem.fromJson(arr.getJSONObject(i)))
+            }
+            return GroupBundle(obj.optString("group", ""), list)
+        }
+    }
+}
+
+data class GeneratorCourseInput(
+    val courseCode: String,
+    val title: String = "",
+    val groups: List<GroupBundle>,
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("courseCode", courseCode.trim().uppercase(Locale.ROOT))
+        put("title", title)
+        put("groups", JSONArray().apply { groups.forEach { put(it.toJson()) } })
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): GeneratorCourseInput {
+            val arr = obj.optJSONArray("groups") ?: JSONArray()
+            val list = buildList {
+                for (i in 0 until arr.length()) add(GroupBundle.fromJson(arr.getJSONObject(i)))
+            }
+            return GeneratorCourseInput(
+                courseCode = obj.optString("courseCode", obj.optString("course_code", "")),
+                title = obj.optString("title", ""),
+                groups = list,
+            )
+        }
+
+        fun listToJson(list: List<GeneratorCourseInput>): String =
+            JSONArray().apply { list.forEach { put(it.toJson()) } }.toString()
+
+        fun listFromJson(raw: String): List<GeneratorCourseInput> {
+            val arr = JSONArray(raw)
+            return buildList {
+                for (i in 0 until arr.length()) add(fromJson(arr.getJSONObject(i)))
+            }
+        }
+    }
+}
+
+data class GeneratedOption(
+    val rank: Int,
+    val score: Int,
+    val campusDays: Int,
+    val freeDays: List<Int>,
+    val earliestStartMin: Int,
+    val totalGapMin: Int,
+    val selections: Map<String, String>,
+    val slots: List<ScheduleSlot>,
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): GeneratedOption {
+            val freeArr = obj.optJSONArray("freeDays") ?: JSONArray()
+            val freeList = buildList {
+                for (i in 0 until freeArr.length()) add(freeArr.getInt(i))
+            }
+            val selObj = obj.optJSONObject("selections") ?: JSONObject()
+            val selMap = buildMap {
+                val keys = selObj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    put(k, selObj.optString(k, ""))
+                }
+            }
+            val slotsArr = obj.optJSONArray("slots") ?: JSONArray()
+            val slotList = buildList {
+                for (i in 0 until slotsArr.length()) add(ScheduleSlot.fromJson(slotsArr.getJSONObject(i)))
+            }
+            return GeneratedOption(
+                rank = obj.optInt("rank", 1),
+                score = obj.optInt("score", 0),
+                campusDays = obj.optInt("campusDays", 0),
+                freeDays = freeList,
+                earliestStartMin = obj.optInt("earliestStartMin", 480),
+                totalGapMin = obj.optInt("totalGapMin", 0),
+                selections = selMap,
+                slots = slotList,
+            )
+        }
+    }
+}
+
+fun wallpaperOptionsToJson(opts: WallpaperOptions): JSONObject = JSONObject().apply {
+    put("title", opts.title)
+    put("subtitle", opts.subtitle)
+    put("paletteId", opts.paletteId)
+    put("weekPreset", opts.weekPreset)
+    put("showVenue", opts.showVenue)
+    put("showLecturer", opts.showLecturer)
+    put("showTimeLabels", opts.showTimeLabels)
+    put("lockScreenSafeTop", opts.lockScreenSafeTop)
+}
+
+fun wallpaperOptionsFromJson(obj: JSONObject): WallpaperOptions = WallpaperOptions(
+    title = obj.optString("title", "My Timetable"),
+    subtitle = obj.optString("subtitle", "UiTM Semester Schedule"),
+    paletteId = obj.optString("paletteId", "midnight"),
+    weekPreset = obj.optString("weekPreset", "mon_fri"),
+    showVenue = obj.optBoolean("showVenue", true),
+    showLecturer = obj.optBoolean("showLecturer", false),
+    showTimeLabels = obj.optBoolean("showTimeLabels", true),
+    lockScreenSafeTop = obj.optBoolean("lockScreenSafeTop", true),
+)
 
 data class ConflictReport(
     val conflictIds: Set<String> = emptySet(),
@@ -562,8 +711,8 @@ fun sampleSlots(): List<ScheduleSlot> = listOf(
         endMin = 600,
         venue = "DK1",
         lecturer = "Dr. Aminah Hassan",
-        color = "#2563eb",
-        notes = "Sample UiTM class — import yours from the UiTM tab.",
+        color = "#3b5bff",
+        notes = "Sample class — import yours from the Generator tab.",
     ),
     ScheduleSlot(
         id = "sample-2",
@@ -574,9 +723,9 @@ fun sampleSlots(): List<ScheduleSlot> = listOf(
         title = "Intro to Data Comm & Networking",
         group = "CS2403A",
         sessionType = "lab",
-        day = 2,
-        startMin = 600,
-        endMin = 720,
+        day = 1,
+        startMin = 660,
+        endMin = 780,
         venue = "MK4",
         lecturer = "En. Hakim Razak",
         color = "#0d9488",
@@ -585,7 +734,7 @@ fun sampleSlots(): List<ScheduleSlot> = listOf(
     ScheduleSlot(
         id = "sample-3",
         source = "custom",
-        sourceRef = "My Site",
+        sourceRef = "Personal",
         courseCode = "STUDY",
         title = "Group FYP Discussion",
         group = "Team B",

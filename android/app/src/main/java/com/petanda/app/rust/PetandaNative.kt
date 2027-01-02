@@ -20,7 +20,7 @@ object PetandaNative {
     private external fun nativeUitmHealth(): String
     private external fun nativeUitmCampuses(): String
     private external fun nativeUitmFaculties(): String
-    private external fun nativeUitmSubjects(campus: String, faculty: String): String
+    private external fun nativeUitmSubjects(campus: String, faculty: String, course: String): String
     private external fun nativeUitmGroups(path: String, subject: String): String
     private external fun nativeUitmMatric(matricNo: String): String
     private external fun nativeDetectConflicts(slotsJson: String): String
@@ -37,6 +37,7 @@ object PetandaNative {
         sourceKey: String,
         sourceRef: String,
     ): String
+    private external fun nativeGenerateTimetables(reqJson: String): String
     private external fun nativeExportHtml(reqJson: String): String
     private external fun nativeExportIcs(reqJson: String): String
 
@@ -76,9 +77,10 @@ object PetandaNative {
         runCatching { ensureLoaded() }.flatMap { unwrapObject(nativeUitmFaculties()) }
     }
 
-    suspend fun uitmSubjects(campus: String, faculty: String): Result<JSONArray> = withContext(Dispatchers.IO) {
-        runCatching { ensureLoaded() }.flatMap { unwrapArray(nativeUitmSubjects(campus, faculty)) }
-    }
+    suspend fun uitmSubjects(campus: String, faculty: String, course: String = ""): Result<JSONArray> =
+        withContext(Dispatchers.IO) {
+            runCatching { ensureLoaded() }.flatMap { unwrapArray(nativeUitmSubjects(campus, faculty, course)) }
+        }
 
     suspend fun uitmGroups(path: String, subject: String): Result<JSONArray> = withContext(Dispatchers.IO) {
         runCatching { ensureLoaded() }.flatMap { unwrapArray(nativeUitmGroups(path, subject)) }
@@ -86,6 +88,10 @@ object PetandaNative {
 
     suspend fun uitmMatric(matricNo: String): Result<JSONArray> = withContext(Dispatchers.IO) {
         runCatching { ensureLoaded() }.flatMap { unwrapArray(nativeUitmMatric(matricNo)) }
+    }
+
+    suspend fun generateTimetables(reqJson: String): Result<JSONArray> = withContext(Dispatchers.IO) {
+        runCatching { ensureLoaded() }.flatMap { unwrapArray(nativeGenerateTimetables(reqJson)) }
     }
 
     fun detectConflictsSync(slotsJson: String): Result<JSONObject> =

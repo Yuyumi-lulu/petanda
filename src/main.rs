@@ -7,7 +7,11 @@ use axum::{
 };
 use petanda::{
     export,
-    models::{ExportIcsRequest, ExportSiteRequest, GroupsQuery, MatricRequest, SubjectsQuery},
+    models::{
+        ExportIcsRequest, ExportSiteRequest, GenerateRequest, GroupsQuery, MatricRequest,
+        SubjectsQuery,
+    },
+    schedule,
     uitm::UitmClient,
 };
 use serde_json::json;
@@ -42,7 +46,8 @@ async fn main() {
         .route("/manifest.webmanifest", get(serve_manifest))
         .route("/icon.svg", get(serve_icon))
         .route("/download/petanda.apk", get(serve_apk))
-        .route("/healthz", get(healthz))
+        .route("/healthz", get(api_health))
+        .route("/api/health", get(api_health))
         .route("/api/firebase-config", get(firebase_config))
         .route("/api/uitm/health", get(uitm_health))
         .route("/api/uitm/campuses", get(uitm_campuses))
@@ -50,6 +55,7 @@ async fn main() {
         .route("/api/uitm/subjects", get(uitm_subjects))
         .route("/api/uitm/groups", get(uitm_groups))
         .route("/api/uitm/matric", post(uitm_matric))
+        .route("/api/uitm/generate", post(uitm_generate))
         .route("/api/export/html", post(export_html))
         .route("/api/export/ics", post(export_ics))
         .nest_service("/static", ServeDir::new("static"))
@@ -157,18 +163,15 @@ async fn serve_apk() -> Response {
         "static/downloads/petanda.apk",
         "application/vnd.android.package-archive",
         &[
-            (
-                "Content-Disposition",
-                "attachment; filename=\"petanda.apk\"",
-            ),
+            ("Content-Disposition", "attachment; filename=\"petanda.apk\""),
             ("Cache-Control", "public, max-age=300"),
         ],
     )
     .await
 }
 
-async fn healthz() -> impl IntoResponse {
-    Json(json!({ "ok": true, "app": "Petanda" }))
+async fn api_health() -> impl IntoResponse {
+    Json(json!({ "ok": true, "app": "Petanda", "version": "1.1.0" }))
 }
 
 async fn firebase_config() -> Response {
@@ -207,7 +210,11 @@ async fn uitm_subjects(
     State(state): State<AppState>,
     Query(q): Query<SubjectsQuery>,
 ) -> Response {
-    match state.uitm.get_subjects(&q.campus, &q.faculty).await {
+    match state
+        .uitm
+        .get_subjects(&q.campus, &q.faculty, &q.course)
+        .await
+    {
         Ok(items) => Json(json!({ "items": items })).into_response(),
         Err(msg) => (StatusCode::BAD_GATEWAY, Json(json!({ "error": msg }))).into_response(),
     }
@@ -231,6 +238,15 @@ async fn uitm_matric(
         Ok(items) => Json(json!({ "items": items })).into_response(),
         Err(msg) => (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response(),
     }
+}
+
+async fn uitm_generate(Json(req): Json<GenerateRequest>) -> Response {
+    let options = schedule::generate_timetables(&req);
+    Json(json!({
+        "count": options.len(),
+        "options": options
+    }))
+    .into_response()
 }
 
 async fn export_html(Json(req): Json<ExportSiteRequest>) -> Response {

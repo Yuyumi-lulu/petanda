@@ -1,6 +1,6 @@
-use crate::models::NormalizedSlot;
+use crate::models::{GenerateRequest, GeneratedOption, NormalizedSlot};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -59,7 +59,7 @@ fn default_parity() -> String {
 }
 
 fn default_color() -> String {
-    "#2563eb".to_string()
+    "#3b5bff".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -114,8 +114,8 @@ pub struct MergePlan {
 }
 
 const COLOR_SWATCHES: [&str; 12] = [
-    "#2563eb", "#0ea5e9", "#0d9488", "#16a34a", "#65a30d", "#d97706",
-    "#ea580c", "#dc2626", "#db2777", "#7c3aed", "#4f46e5", "#475569",
+    "#3b5bff", "#0ea5e9", "#0d9488", "#16a34a", "#65a30d", "#d97706",
+    "#ea580c", "#e11d48", "#c026d3", "#7c3aed", "#4f46e5", "#475569",
 ];
 
 pub fn hash_color_for_code(code: &str) -> String {
@@ -194,6 +194,14 @@ pub fn slot_matches_parity_and_date(slot: &ScheduleSlot, parity: &str, date_str:
     true
 }
 
+fn slots_overlap(a: &ScheduleSlot, b: &ScheduleSlot) -> bool {
+    a.day == b.day
+        && a.start_min < b.end_min
+        && b.start_min < a.end_min
+        && parity_overlaps(&a.week_parity, &b.week_parity)
+        && date_range_overlaps(&a.start_date, &a.end_date, &b.start_date, &b.end_date)
+}
+
 pub fn detect_conflicts(slots: &[ScheduleSlot]) -> ConflictReport {
     let valid: Vec<&ScheduleSlot> = slots
         .iter()
@@ -206,16 +214,7 @@ pub fn detect_conflicts(slots: &[ScheduleSlot]) -> ConflictReport {
         for j in (i + 1)..valid.len() {
             let a = valid[i];
             let b = valid[j];
-            if a.day != b.day {
-                continue;
-            }
-            if !(a.start_min < b.end_min && b.start_min < a.end_min) {
-                continue;
-            }
-            if !parity_overlaps(&a.week_parity, &b.week_parity) {
-                continue;
-            }
-            if !date_range_overlaps(&a.start_date, &a.end_date, &b.start_date, &b.end_date) {
+            if !slots_overlap(a, b) {
                 continue;
             }
             if !a.id.is_empty() {
@@ -430,9 +429,221 @@ pub fn merge_uitm_slots(
     }
 }
 
+pub fn generate_timetables(req: &GenerateRequest) -> Vec<GeneratedOption> {
+    let courses: Vec<(&str, Vec<(String, Vec<ScheduleSlot>)>)> = req
+        .courses
+        .iter()
+        .filter_map(|c| {
+            let code = c.course_code.trim();
+            if code.is_empty() || c.groups.is_empty() {
+                return None;
+            }
+            let group_opts: Vec<(String, Vec<ScheduleSlot>)> = c
+                .groups
+                .iter()
+                .filter_map(|g| {
+                    let valid: Vec<ScheduleSlot> = g
+                        .sessions
+                        .iter()
+                        .filter(|s| s.start_min < s.end_min && s.end_min <= 1440 && s.day <= 6)
+                        .map(|s| {
+                            let cc = if s.course_code.is_empty() {
+                                code
+                            } else {
+                                &s.course_code
+                            };
+                            ScheduleSlot {
+                                id: String::new(),
+                                source: if s.source.is_empty() {
+                                    "uitm_icress".to_string()
+                                } else {
+                                    s.source.clone()
+                                },
+                                source_ref: truncate_chars(
+                                    if s.source_ref.is_empty() { code } else { &s.source_ref },
+                                    120,
+                                ),
+                                external_key: truncate_chars(&s.external_key, 200),
+                                course_code: truncate_chars(cc, 40),
+                                title: truncate_chars(&s.title, 140),
+                                group: truncate_chars(&g.group, 60),
+                                session_type: normalize_session_type(&s.session_type),
+                                day: s.day,
+                                start_min: s.start_min,
+                                end_min: s.end_min,
+                                venue: truncate_chars(&s.venue, 120),
+                                lecturer: truncate_chars(&s.lecturer, 140),
+                                week_parity: "all".to_string(),
+                                start_date: String::new(),
+                                end_date: String::new(),
+                                color: hash_color_for_code(cc),
+                                notes: String::new(),
+                                meeting_url: String::new(),
+                                is_private: false,
+                                user_locked: false,
+                            }
+                        })
+                        .collect();
+                    if valid.is_empty() {
+                        None
+                    } else {
+                        Some((g.group.clone(), valid))
+                    }
+                })
+                .collect();
+            if group_opts.is_empty() {
+                None
+            } else {
+                Some((code, group_opts))
+            }
+        })
+        .collect();
+
+    if courses.is_empty() {
+        return vec![];
+    }
+
+    let mut placed: Vec<ScheduleSlot> = req
+        .existing_slots
+        .iter()
+        .filter(|s| s.start_min < s.end_min && s.end_min <= 1440 && s.day <= 6)
+        .cloned()
+        .collect();
+    let mut selections: BTreeMap<String, String> = BTreeMap::new();
+    let mut candidates: Vec<GeneratedOption> = Vec::new();
+    let strategy = req.strategy.trim().to_ascii_lowercase();
+    let max_explore = 1500usize;
+
+    #[allow(clippy::too_many_arguments)]
+    fn backtrack(
+        idx: usize,
+        courses: &[(&str, Vec<(String, Vec<ScheduleSlot>)>)],
+        placed: &mut Vec<ScheduleSlot>,
+        selections: &mut BTreeMap<String, String>,
+        candidates: &mut Vec<GeneratedOption>,
+        strategy: &str,
+        max_explore: usize,
+    ) {
+        if candidates.len() >= max_explore {
+            return;
+        }
+        if idx == courses.len() {
+            let opt = score_candidate(placed, selections, strategy);
+            candidates.push(opt);
+            return;
+        }
+        let (code, groups) = &courses[idx];
+        for (grp_name, grp_slots) in groups {
+            let clashes = grp_slots.iter().any(|cand| {
+                placed.iter().any(|ex| slots_overlap(cand, ex))
+            });
+            if clashes {
+                continue;
+            }
+            let prev_len = placed.len();
+            placed.extend(grp_slots.iter().cloned());
+            selections.insert((*code).to_string(), grp_name.clone());
+            backtrack(
+                idx + 1,
+                courses,
+                placed,
+                selections,
+                candidates,
+                strategy,
+                max_explore,
+            );
+            selections.remove(*code);
+            placed.truncate(prev_len);
+            if candidates.len() >= max_explore {
+                return;
+            }
+        }
+    }
+
+    backtrack(
+        0,
+        &courses,
+        &mut placed,
+        &mut selections,
+        &mut candidates,
+        &strategy,
+        max_explore,
+    );
+
+    candidates.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| a.campus_days.cmp(&b.campus_days))
+            .then_with(|| a.total_gap_min.cmp(&b.total_gap_min))
+            .then_with(|| b.earliest_start_min.cmp(&a.earliest_start_min))
+    });
+
+    let limit = req.max_results.unwrap_or(20).clamp(1, 30);
+    candidates.truncate(limit);
+    for (i, opt) in candidates.iter_mut().enumerate() {
+        opt.rank = i + 1;
+    }
+    candidates
+}
+
+fn score_candidate(
+    slots: &[ScheduleSlot],
+    selections: &BTreeMap<String, String>,
+    strategy: &str,
+) -> GeneratedOption {
+    let mut used_days = BTreeSet::new();
+    let mut by_day: HashMap<u8, Vec<&ScheduleSlot>> = HashMap::new();
+    let mut earliest = 1440u16;
+
+    for s in slots {
+        used_days.insert(s.day);
+        by_day.entry(s.day).or_default().push(s);
+        if s.start_min < earliest {
+            earliest = s.start_min;
+        }
+    }
+    if earliest == 1440 {
+        earliest = 480;
+    }
+
+    let mut total_gap_min = 0u16;
+    for day_slots in by_day.values_mut() {
+        day_slots.sort_by_key(|s| (s.start_min, s.end_min));
+        for pair in day_slots.windows(2) {
+            if pair[1].start_min > pair[0].end_min {
+                total_gap_min = total_gap_min.saturating_add(pair[1].start_min - pair[0].end_min);
+            }
+        }
+    }
+
+    let free_days: Vec<u8> = (1..=5u8).filter(|d| !used_days.contains(d)).collect();
+    let free_count = free_days.len() as i32;
+    let gap_i = total_gap_min as i32;
+    let early_i = earliest as i32;
+
+    let score = match strategy {
+        "compact" => free_count * 500 - gap_i * 2 + early_i,
+        "no_early" => early_i * 4 + free_count * 200 - gap_i,
+        "minimal_gaps" => free_count * 200 - gap_i * 5 + early_i,
+        _ => free_count * 280 - gap_i * 2 + early_i,
+    };
+
+    GeneratedOption {
+        rank: 0,
+        score,
+        campus_days: used_days.len(),
+        free_days,
+        earliest_start_min: earliest,
+        total_gap_min,
+        selections: selections.clone(),
+        slots: slots.to_vec(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::{GenerateCourseInput, GroupBundle};
 
     fn sample(id: &str, code: &str, day: u8, start: u16, end: u16, parity: &str) -> ScheduleSlot {
         ScheduleSlot {
@@ -452,11 +663,28 @@ mod tests {
             week_parity: parity.into(),
             start_date: String::new(),
             end_date: String::new(),
-            color: "#2563eb".into(),
+            color: "#3b5bff".into(),
             notes: "My note".into(),
             meeting_url: String::new(),
             is_private: false,
             user_locked: false,
+        }
+    }
+
+    fn norm(code: &str, grp: &str, day: u8, start: u16, end: u16) -> NormalizedSlot {
+        NormalizedSlot {
+            course_code: code.into(),
+            title: format!("{} Course", code),
+            group: grp.into(),
+            session_type: "lecture".into(),
+            day,
+            start_min: start,
+            end_min: end,
+            venue: "BK1".into(),
+            lecturer: String::new(),
+            external_key: format!("icress|{}|{}|{}|{}-{}", code, grp, day, start, end),
+            source: "uitm_icress".into(),
+            source_ref: code.into(),
         }
     }
 
@@ -534,5 +762,48 @@ mod tests {
         assert_eq!(plan.to_update.len(), 0);
         assert_eq!(plan.preserved_count, 1);
         assert_eq!(plan.to_delete_ids, vec!["old1"]);
+    }
+
+    #[test]
+    fn generator_prunes_clashes_and_ranks_strategies() {
+        let req_compact = GenerateRequest {
+            courses: vec![
+                GenerateCourseInput {
+                    course_code: "ISP560".into(),
+                    groups: vec![
+                        GroupBundle { group: "G1".into(), sessions: vec![norm("ISP560", "G1", 1, 480, 600)] },
+                        GroupBundle { group: "G2".into(), sessions: vec![norm("ISP560", "G2", 2, 600, 720)] },
+                    ],
+                },
+                GenerateCourseInput {
+                    course_code: "ISP568".into(),
+                    groups: vec![
+                        // Clashes with ISP560 G1
+                        GroupBundle { group: "A".into(), sessions: vec![norm("ISP568", "A", 1, 540, 660)] },
+                        // Back-to-back with ISP560 G1 (0 gap, 1 day total)
+                        GroupBundle { group: "B".into(), sessions: vec![norm("ISP568", "B", 1, 600, 720)] },
+                        // Huge gap on Tue with ISP560 G2
+                        GroupBundle { group: "C".into(), sessions: vec![norm("ISP568", "C", 2, 960, 1080)] },
+                    ],
+                },
+            ],
+            existing_slots: vec![],
+            strategy: "compact".into(),
+            max_results: Some(10),
+        };
+        let opts = generate_timetables(&req_compact);
+        assert!(!opts.is_empty());
+        // G1 + A clashes, so G1 + B (1 day, 0 gap) must win under compact
+        assert_eq!(opts[0].selections.get("ISP560").map(String::as_str), Some("G1"));
+        assert_eq!(opts[0].selections.get("ISP568").map(String::as_str), Some("B"));
+        assert_eq!(opts[0].campus_days, 1);
+        assert_eq!(opts[0].total_gap_min, 0);
+
+        // Under no_early, G2 (starts 10:00 AM) beats G1 (starts 8:00 AM)
+        let mut req_late = req_compact;
+        req_late.strategy = "no_early".into();
+        let late_opts = generate_timetables(&req_late);
+        assert_eq!(late_opts[0].earliest_start_min, 600);
+        assert_eq!(late_opts[0].selections.get("ISP560").map(String::as_str), Some("G2"));
     }
 }

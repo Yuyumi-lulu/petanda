@@ -10,6 +10,9 @@ use tokio::sync::RwLock;
 
 const ICRESS_BASE: &str = "https://simsweb4.uitm.edu.my/estudent/class_timetable/";
 const ICRESS_REFERER: &str = "https://simsweb4.uitm.edu.my/estudent/class_timetable/index.htm";
+const ICRESS_DEFAULT_SUBMIT: &str = "INDEX_RESULT_lII1II11I1lIIII11IIl1I111I.cfm";
+const ICRESS_DEFAULT_CAMPUS_METHOD: &str =
+    "cfc/select.cfc?method=CAM_lII1II11I1lIIII11IIl1I111I&key=All&page=1&page_limit=100";
 const MYSTUDENT_CDN: &str = "https://cdn.uitm.link/jadual/baru/";
 
 struct CacheEntry<T> {
@@ -33,9 +36,18 @@ impl<T: Clone> CacheEntry<T> {
     }
 }
 
+#[derive(Clone)]
+struct MainPageInfo {
+    hidden_inputs: HashMap<String, String>,
+    submission_path: String,
+    campus_select_location: String,
+    cookie_header: String,
+}
+
 #[derive(Default)]
 struct UitmCache {
     health: Option<CacheEntry<HealthResponse>>,
+    main_page: Option<CacheEntry<MainPageInfo>>,
     campuses: Option<CacheEntry<ListResponse<Campus>>>,
     faculties: Option<CacheEntry<ListResponse<Faculty>>>,
     subjects: HashMap<String, CacheEntry<Vec<SubjectItem>>>,
@@ -48,11 +60,18 @@ pub struct UitmClient {
     cache: Arc<RwLock<UitmCache>>,
 }
 
+impl Default for UitmClient {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl UitmClient {
     pub fn new() -> Self {
         let http = Client::builder()
-            .timeout(Duration::from_secs(15))
-            .user_agent("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+            .timeout(Duration::from_secs(30))
+            .connect_timeout(Duration::from_secs(12))
+            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
             .build()
             .expect("failed to build reqwest client");
         Self {
@@ -68,23 +87,29 @@ impl UitmClient {
             }
         }
 
-        let url = format!(
-            "{}cfc/select.cfc?method=CAM_lII1II11I1lIIII11IIl1I111I&key=All&page=1&page_limit=5",
-            ICRESS_BASE
-        );
+        let url = format!("{}{}", ICRESS_BASE, ICRESS_DEFAULT_CAMPUS_METHOD);
         let up = match self
             .http
             .get(url)
             .header("Referer", ICRESS_REFERER)
-            .timeout(Duration::from_secs(8))
+            .timeout(Duration::from_secs(12))
             .send()
             .await
         {
-            Ok(resp) => match resp.text().await {
-                Ok(text) => text.contains("results"),
-                Err(_) => false,
-            },
-            Err(_) => false,
+            Ok(resp) => {
+                let status = resp.status();
+                match resp.text().await {
+                    Ok(text) => status.is_success() && (text.contains("results") || text.contains("DATA") || text.contains(" - ")),
+                    Err(e) => {
+                        tracing::warn!("iCRESS health body read failed: {}", e);
+                        false
+                    }
+                }
+            }
+            Err(e) => {
+                tracing::warn!("iCRESS health check unreachable: {}", e);
+                false
+            }
         };
 
         let epoch = SystemTime::now()
@@ -106,42 +131,42 @@ impl UitmClient {
             }
         }
 
-        let url = format!(
-            "{}cfc/select.cfc?method=CAM_lII1II11I1lIIII11IIl1I111I&key=All&page=1&page_limit=40",
-            ICRESS_BASE
-        );
-        let fetched = self.fetch_select_json(&url).await;
-        let response = match fetched {
-            Ok(val) => {
-                let items = parse_campuses_json(&val);
-                if items.is_empty() {
-                    fallback_campuses("UiTM campus list returned empty; showing common campuses.")
-                } else {
-                    ListResponse {
-                        items,
-                        fallback: false,
-                        notice: None,
-                    }
-                }
+        let dynamic_path = match self.fetch_main_page_info(false).await {
+            Ok(info) if !info.campus_select_location.is_empty() => info.campus_select_location,
+            _ => ICRESS_DEFAULT_CAMPUS_METHOD.to_string(),
+        };
+        let url = if dynamic_path.contains('?') {
+            if dynamic_path.contains("page_limit=") {
+                format!("{}{}", ICRESS_BASE, dynamic_path)
+            } else {
+                format!("{}{}&key=All&page=1&page_limit=100", ICRESS_BASE, dynamic_path)
             }
-            Err(_) => fallback_campuses(
-                "UiTM iCRESS is currently unreachable from the server. Showing common campuses for reference.",
-            ),
+        } else {
+            format!("{}{}?key=All&page=1&page_limit=100", ICRESS_BASE, dynamic_path)
+        };
+
+        let fetched = self.fetch_select_campuses(&url).await;
+        let response = match fetched {
+            Ok(items) if !items.is_empty() => ListResponse {
+                items,
+                fallback: false,
+                notice: None,
+            },
+            Ok(_) => fallback_campuses("UiTM campus list returned empty; showing common campuses."),
+            Err(e) => {
+                tracing::warn!("UiTM campus fetch failed: {}", e);
+                fallback_campuses(
+                    "UiTM iCRESS is currently unreachable from this network. Showing common campuses — Matric Auto-Fetch or Custom Generator options still work.",
+                )
+            }
         };
 
         let ttl = if response.fallback {
-            Duration::from_secs(120)
+            Duration::from_secs(90)
         } else {
             Duration::from_secs(6 * 3600)
         };
-        self.cache.write().await.campuses = Some(CacheEntry::new(
-            ListResponse {
-                items: response.items.clone(),
-                fallback: response.fallback,
-                notice: response.notice.clone(),
-            },
-            ttl,
-        ));
+        self.cache.write().await.campuses = Some(CacheEntry::new(response.clone(), ttl));
         response
     }
 
@@ -153,100 +178,120 @@ impl UitmClient {
         }
 
         let url = format!(
-            "{}cfc/select.cfc?method=FAC_lII1II11I1lIIII11IIl1I111I&key=All&page=1&page_limit=40",
+            "{}cfc/select.cfc?method=FAC_lII1II11I1lIIII11IIl1I111I&key=All&page=1&page_limit=100",
             ICRESS_BASE
         );
-        let fetched = self.fetch_select_json(&url).await;
+        let fetched = self.fetch_select_faculties(&url).await;
         let response = match fetched {
-            Ok(val) => {
-                let items = parse_faculties_json(&val);
-                if items.is_empty() {
-                    fallback_faculties("UiTM faculty list returned empty; showing common faculties.")
-                } else {
-                    ListResponse {
-                        items,
-                        fallback: false,
-                        notice: None,
-                    }
-                }
+            Ok(items) if !items.is_empty() => ListResponse {
+                items,
+                fallback: false,
+                notice: None,
+            },
+            Ok(_) => fallback_faculties("UiTM faculty list returned empty; showing common faculties."),
+            Err(e) => {
+                tracing::warn!("UiTM faculty fetch failed: {}", e);
+                fallback_faculties(
+                    "UiTM iCRESS is currently unreachable from this network. Showing common Selangor faculties for reference.",
+                )
             }
-            Err(_) => fallback_faculties(
-                "UiTM iCRESS is currently unreachable. Showing common Selangor faculties for reference.",
-            ),
         };
 
         let ttl = if response.fallback {
-            Duration::from_secs(120)
+            Duration::from_secs(90)
         } else {
             Duration::from_secs(6 * 3600)
         };
-        self.cache.write().await.faculties = Some(CacheEntry::new(
-            ListResponse {
-                items: response.items.clone(),
-                fallback: response.fallback,
-                notice: response.notice.clone(),
-            },
-            ttl,
-        ));
+        self.cache.write().await.faculties = Some(CacheEntry::new(response.clone(), ttl));
         response
     }
 
-    pub async fn get_subjects(&self, campus: &str, faculty: &str) -> Result<Vec<SubjectItem>, String> {
+    pub async fn get_subjects(
+        &self,
+        campus: &str,
+        faculty: &str,
+        course: &str,
+    ) -> Result<Vec<SubjectItem>, String> {
         let campus = campus.trim();
         let faculty = faculty.trim();
-        if campus.is_empty() || campus.len() > 24 || faculty.len() > 24 {
-            return Err("Invalid campus or faculty code.".into());
+        let course = course.trim().to_uppercase();
+        if campus.is_empty() || campus.len() > 24 || faculty.len() > 24 || course.len() > 24 {
+            return Err("Invalid campus, faculty, or course code.".into());
         }
 
-        let cache_key = format!("{}|{}", campus, faculty);
+        let cache_key = format!("{}|{}|{}", campus, faculty, course);
         if let Some(entry) = self.cache.read().await.subjects.get(&cache_key) {
             if let Some(val) = entry.get_if_valid() {
                 return Ok(val);
             }
         }
 
-        let page_info = self.fetch_main_page_info().await?;
-        if page_info.submission_path.is_empty() {
-            return Err("Could not locate UiTM iCRESS subject submission endpoint.".into());
-        }
-        if !is_safe_icress_path(&page_info.submission_path) {
+        let page_info = self.fetch_main_page_info(false).await?;
+        let submit_path = if page_info.submission_path.is_empty() {
+            ICRESS_DEFAULT_SUBMIT.to_string()
+        } else {
+            page_info.submission_path.clone()
+        };
+        if !is_safe_icress_path(&submit_path) {
             return Err("Rejected unexpected UiTM submission path.".into());
         }
 
-        let mut form = page_info.hidden_inputs;
-        form.insert("search_campus".to_string(), campus.to_string());
-        form.insert("search_faculty".to_string(), faculty.to_string());
-        form.insert("search_course".to_string(), String::new());
-
-        let submit_url = format!("{}{}", ICRESS_BASE, page_info.submission_path);
-        let mut req = self
-            .http
-            .post(submit_url)
-            .header("Referer", ICRESS_REFERER)
-            .form(&form);
-        if !page_info.cookie_header.is_empty() {
-            req = req.header("Cookie", page_info.cookie_header);
+        let mut search_order = vec![campus.to_string()];
+        if campus == "B" && !course.is_empty() {
+            search_order.extend(["HEP", "APB", "CITU"].into_iter().map(String::from));
         }
 
-        let resp = req
-            .send()
-            .await
-            .map_err(|_| "UiTM iCRESS timed out while loading subjects. Please try again later.".to_string())?;
-        let html = resp
-            .text()
-            .await
-            .map_err(|_| "Failed to read UiTM subject response.".to_string())?;
+        let mut subjects = Vec::new();
+        for cand_campus in search_order {
+            let mut form = page_info.hidden_inputs.clone();
+            form.insert("search_campus".to_string(), cand_campus);
+            if !faculty.is_empty() {
+                form.insert("search_faculty".to_string(), faculty.to_string());
+            } else {
+                form.entry("search_faculty".to_string()).or_default();
+            }
+            form.insert("search_course".to_string(), course.clone());
 
-        let subjects = parse_subjects_html(&html);
-        self.cache.write().await.subjects.insert(
-            cache_key,
-            CacheEntry::new(subjects.clone(), Duration::from_secs(15 * 60)),
-        );
+            let submit_url = format!("{}{}", ICRESS_BASE, submit_path);
+            let mut req = self
+                .http
+                .post(submit_url)
+                .header("Referer", ICRESS_REFERER)
+                .header("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+                .form(&form);
+            if !page_info.cookie_header.is_empty() {
+                req = req.header("Cookie", &page_info.cookie_header);
+            }
+
+            let resp = req
+                .send()
+                .await
+                .map_err(|e| {
+                    tracing::warn!("iCRESS subject request failed: {}", e);
+                    "UiTM iCRESS timed out while loading subjects. Please try again later.".to_string()
+                })?;
+            let html = resp
+                .text()
+                .await
+                .map_err(|_| "Failed to read UiTM subject response.".to_string())?;
+
+            subjects = parse_subjects_html(&html);
+            if !subjects.is_empty() {
+                break;
+            }
+        }
+
+        if !subjects.is_empty() {
+            self.cache.write().await.subjects.insert(
+                cache_key,
+                CacheEntry::new(subjects.clone(), Duration::from_secs(20 * 60)),
+            );
+        }
         Ok(subjects)
     }
 
     pub async fn get_groups(&self, path: &str, subject: &str) -> Result<Vec<GroupBundle>, String> {
-        let path = path.trim();
+        let path = path.trim().trim_start_matches('/');
         if !is_safe_icress_path(path) {
             return Err("Invalid timetable path.".into());
         }
@@ -258,27 +303,34 @@ impl UitmClient {
             }
         }
 
-        let page_info = self.fetch_main_page_info().await?;
+        let page_info = self.fetch_main_page_info(false).await.ok();
         let url = format!("{}{}", ICRESS_BASE, path);
         let mut req = self.http.get(url).header("Referer", ICRESS_REFERER);
-        if !page_info.cookie_header.is_empty() {
-            req = req.header("Cookie", page_info.cookie_header);
+        if let Some(info) = page_info {
+            if !info.cookie_header.is_empty() {
+                req = req.header("Cookie", info.cookie_header);
+            }
         }
 
         let resp = req
             .send()
             .await
-            .map_err(|_| "UiTM iCRESS timed out while loading class groups.".to_string())?;
+            .map_err(|e| {
+                tracing::warn!("iCRESS groups request failed: {}", e);
+                "UiTM iCRESS timed out while loading class groups.".to_string()
+            })?;
         let html = resp
             .text()
             .await
             .map_err(|_| "Failed to read UiTM class group response.".to_string())?;
 
         let bundles = parse_groups_html(&html, subject);
-        self.cache.write().await.groups.insert(
-            cache_key,
-            CacheEntry::new(bundles.clone(), Duration::from_secs(15 * 60)),
-        );
+        if !bundles.is_empty() {
+            self.cache.write().await.groups.insert(
+                cache_key,
+                CacheEntry::new(bundles.clone(), Duration::from_secs(20 * 60)),
+            );
+        }
         Ok(bundles)
     }
 
@@ -290,23 +342,48 @@ impl UitmClient {
 
         // Never log the student's matric number
         let url = format!("{}{}.json", MYSTUDENT_CDN, trimmed);
-        let resp = self
-            .http
-            .get(url)
-            .header("Referer", "https://mystudent.uitm.edu.my/")
-            .send()
-            .await
-            .map_err(|_| "Could not reach UiTM MyStudent timetable feed right now.".to_string())?;
+        let mut last_err = String::from("Could not reach UiTM MyStudent timetable feed right now.");
+        let mut payload: Option<Value> = None;
 
-        if !resp.status().is_success() {
-            return Err("No timetable found for that matric number yet. Try iCRESS Course Browser instead.".into());
+        for attempt in 0..3 {
+            match self
+                .http
+                .get(&url)
+                .header("Referer", "https://mystudent.uitm.edu.my/")
+                .header("Accept", "application/json")
+                .send()
+                .await
+            {
+                Ok(resp) => {
+                    if resp.status().as_u16() == 404 {
+                        return Err("No timetable found for that matric number yet. Try iCRESS Course Browser or add courses in the Generator.".into());
+                    }
+                    if !resp.status().is_success() {
+                        last_err = format!("UiTM MyStudent returned HTTP {}.", resp.status().as_u16());
+                    } else {
+                        match resp.json::<Value>().await {
+                            Ok(val) => {
+                                payload = Some(val);
+                                break;
+                            }
+                            Err(e) => {
+                                tracing::warn!("MyStudent JSON parse failed: {}", e);
+                                last_err = "Unexpected response from UiTM MyStudent timetable feed.".into();
+                            }
+                        }
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!("MyStudent request attempt {} failed: {}", attempt + 1, e);
+                    last_err = "Could not reach UiTM MyStudent timetable feed right now.".into();
+                }
+            }
+            if attempt < 2 {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
         }
 
-        let data: Value = resp
-            .json()
-            .await
-            .map_err(|_| "Unexpected response from UiTM MyStudent timetable feed.".to_string())?;
-
+        let data = payload.ok_or(last_err)?;
         let slots = parse_matric_json(&data);
         if slots.is_empty() {
             return Err("No classes found for that matric number yet.".into());
@@ -314,18 +391,47 @@ impl UitmClient {
         Ok(slots)
     }
 
-    async fn fetch_select_json(&self, url: &str) -> Result<Value, String> {
+    async fn fetch_select_campuses(&self, url: &str) -> Result<Vec<Campus>, String> {
         let resp = self
             .http
             .get(url)
             .header("Referer", ICRESS_REFERER)
+            .header("Accept", "application/json, text/javascript, */*")
             .send()
             .await
             .map_err(|e| e.to_string())?;
-        resp.json::<Value>().await.map_err(|e| e.to_string())
+        let text = resp.text().await.map_err(|e| e.to_string())?;
+        if let Ok(val) = serde_json::from_str::<Value>(&text) {
+            return Ok(parse_campuses_json(&val));
+        }
+        Ok(parse_campuses_text(&text))
     }
 
-    async fn fetch_main_page_info(&self) -> Result<MainPageInfo, String> {
+    async fn fetch_select_faculties(&self, url: &str) -> Result<Vec<Faculty>, String> {
+        let resp = self
+            .http
+            .get(url)
+            .header("Referer", ICRESS_REFERER)
+            .header("Accept", "application/json, text/javascript, */*")
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        let text = resp.text().await.map_err(|e| e.to_string())?;
+        if let Ok(val) = serde_json::from_str::<Value>(&text) {
+            return Ok(parse_faculties_json(&val));
+        }
+        Ok(parse_faculties_text(&text))
+    }
+
+    async fn fetch_main_page_info(&self, force_refresh: bool) -> Result<MainPageInfo, String> {
+        if !force_refresh {
+            if let Some(entry) = self.cache.read().await.main_page.as_ref() {
+                if let Some(val) = entry.get_if_valid() {
+                    return Ok(val);
+                }
+            }
+        }
+
         let url = format!("{}index.cfm", ICRESS_BASE);
         let resp = self
             .http
@@ -333,7 +439,10 @@ impl UitmClient {
             .header("Referer", ICRESS_REFERER)
             .send()
             .await
-            .map_err(|_| "UiTM iCRESS is unreachable right now. Please try again later.".to_string())?;
+            .map_err(|e| {
+                tracing::warn!("iCRESS index.cfm fetch failed: {}", e);
+                "UiTM iCRESS is unreachable right now. Please try again later.".to_string()
+            })?;
 
         let mut cookie_pairs: Vec<String> = Vec::new();
         for header_val in resp.headers().get_all(reqwest::header::SET_COOKIE).iter() {
@@ -352,30 +461,53 @@ impl UitmClient {
             .await
             .map_err(|_| "Failed to read UiTM iCRESS landing page.".to_string())?;
 
-        Ok(parse_main_page_info(&html, cookie_header))
+        let info = parse_main_page_info(&html, cookie_header);
+        self.cache.write().await.main_page =
+            Some(CacheEntry::new(info.clone(), Duration::from_secs(10 * 60)));
+        Ok(info)
     }
 }
 
-struct MainPageInfo {
-    hidden_inputs: HashMap<String, String>,
-    submission_path: String,
-    cookie_header: String,
+fn extract_ajax_url(script: &str) -> Option<String> {
+    static RE_URL: OnceLock<Vec<Regex>> = OnceLock::new();
+    let patterns = RE_URL.get_or_init(|| {
+        vec![
+            Regex::new(r#"url\s*:\s*['"]([^'"]+)['"]"#).unwrap(),
+            Regex::new(r#"\$\.ajax\(\s*['"]([^'"]+)['"]"#).unwrap(),
+            Regex::new(r#"\$\.post\(\s*['"]([^'"]+)['"]"#).unwrap(),
+            Regex::new(r#"fetch\(\s*['"]([^'"]+)['"]"#).unwrap(),
+        ]
+    });
+    for re in patterns {
+        if let Some(cap) = re.captures(script) {
+            let val = cap[1].trim().trim_start_matches('/');
+            if !val.is_empty() {
+                return Some(val.to_string());
+            }
+        }
+    }
+    None
 }
 
 fn parse_main_page_info(html: &str, cookie_header: String) -> MainPageInfo {
     let doc = Html::parse_document(html);
     let mut hidden_inputs = HashMap::new();
+    let mut id_to_name = HashMap::new();
     let mut submission_path = String::new();
+    let mut campus_select_location = String::new();
 
     if let Ok(sel) = Selector::parse("input") {
         for el in doc.select(&sel) {
             let ty = el.value().attr("type").unwrap_or("");
             if ty.eq_ignore_ascii_case("hidden") {
-                if let Some(name) = el.value().attr("name") {
-                    hidden_inputs.insert(
-                        name.to_string(),
-                        el.value().attr("value").unwrap_or("").to_string(),
-                    );
+                let name = el.value().attr("name").unwrap_or("").trim();
+                let id = el.value().attr("id").unwrap_or("").trim();
+                let value = el.value().attr("value").unwrap_or("").to_string();
+                if !name.is_empty() {
+                    hidden_inputs.insert(name.to_string(), value);
+                    if !id.is_empty() {
+                        id_to_name.insert(id.to_string(), name.to_string());
+                    }
                 }
             }
         }
@@ -384,32 +516,63 @@ fn parse_main_page_info(html: &str, cookie_header: String) -> MainPageInfo {
     if let Ok(sel) = Selector::parse("select") {
         for el in doc.select(&sel) {
             if let Some(name) = el.value().attr("name") {
-                hidden_inputs.entry(name.to_string()).or_insert_with(|| {
-                    el.value().attr("value").unwrap_or("").to_string()
-                });
+                hidden_inputs
+                    .entry(name.to_string())
+                    .or_insert_with(|| el.value().attr("value").unwrap_or("").to_string());
             }
         }
     }
 
     static RE_SET_VAL: OnceLock<Regex> = OnceLock::new();
-    static RE_URL: OnceLock<Regex> = OnceLock::new();
     let re_set = RE_SET_VAL.get_or_init(|| {
-        Regex::new(r#"document\.getElementById\(['"]([^'"]+)['"]\)\.value\s*=\s*['"]([^'"]+)['"]"#)
+        Regex::new(r#"document\.getElementById\(\s*['"]([^'"]+)['"]\s*\)\.value\s*=\s*['"]([^'"]*)['"]"#)
             .unwrap()
     });
-    let re_url = RE_URL.get_or_init(|| Regex::new(r#"url:\s*['"]([^'"]+\.cfm[^'"]*)['"]"#).unwrap());
 
     if let Ok(sel) = Selector::parse("script") {
         for el in doc.select(&sel) {
             let js = el.text().collect::<String>();
-            if !js.contains("check_form_before_submit") {
-                continue;
+            if let Some(idx) = js.find("check_form_before_submit") {
+                let block = &js[idx..];
+                for cap in re_set.captures_iter(block) {
+                    let id = cap[1].trim();
+                    let val = cap[2].to_string();
+                    let target_name = id_to_name
+                        .get(id)
+                        .cloned()
+                        .unwrap_or_else(|| id.to_string());
+                    hidden_inputs.insert(target_name, val);
+                }
+                if submission_path.is_empty() {
+                    if let Some(u) = extract_ajax_url(block) {
+                        if u.to_ascii_lowercase().contains(".cfm") {
+                            submission_path = u;
+                        }
+                    }
+                }
             }
-            for cap in re_set.captures_iter(&js) {
-                hidden_inputs.insert(cap[1].to_string(), cap[2].to_string());
+            if campus_select_location.is_empty() {
+                if let Some(idx) = js.find("find_cam_icress_student") {
+                    if let Some(u) = extract_ajax_url(&js[idx..]) {
+                        campus_select_location = u;
+                    }
+                }
             }
-            if let Some(cap) = re_url.captures(&js) {
-                submission_path = cap[1].to_string();
+        }
+    }
+
+    if submission_path.is_empty() {
+        if let Ok(sel) = Selector::parse("form") {
+            if let Some(form) = doc.select(&sel).next() {
+                if let Some(action) = form.value().attr("action") {
+                    let cleaned = action
+                        .trim()
+                        .trim_start_matches('/')
+                        .replace("estudent/class_timetable/", "");
+                    if !cleaned.is_empty() && is_safe_icress_path(&cleaned) {
+                        submission_path = cleaned;
+                    }
+                }
             }
         }
     }
@@ -417,6 +580,7 @@ fn parse_main_page_info(html: &str, cookie_header: String) -> MainPageInfo {
     MainPageInfo {
         hidden_inputs,
         submission_path,
+        campus_select_location,
         cookie_header,
     }
 }
@@ -439,33 +603,94 @@ pub fn is_safe_icress_path(path: &str) -> bool {
         .is_match(path)
 }
 
+fn extract_rows(data: &Value) -> Vec<(String, String)> {
+    // Shape 1: { "results": [{ "id": "...", "text": "..." }] }
+    if let Some(arr) = data
+        .get("results")
+        .or_else(|| data.get("rows"))
+        .or_else(|| data.get("data"))
+        .or_else(|| data.get("items"))
+        .and_then(|v| v.as_array())
+    {
+        return arr
+            .iter()
+            .map(|item| {
+                let id = item
+                    .get("id")
+                    .or_else(|| item.get("code"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let text = item
+                    .get("text")
+                    .or_else(|| item.get("name"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                (id, text)
+            })
+            .collect();
+    }
+    // Shape 2: ColdFusion { "COLUMNS": [...], "DATA": [[...]] }
+    if let (Some(cols), Some(rows)) = (
+        data.get("COLUMNS").and_then(|v| v.as_array()),
+        data.get("DATA").and_then(|v| v.as_array()),
+    ) {
+        let id_idx = cols
+            .iter()
+            .position(|c| {
+                matches!(
+                    c.as_str().unwrap_or("").to_ascii_lowercase().as_str(),
+                    "id" | "code"
+                )
+            })
+            .unwrap_or(0);
+        let text_idx = cols
+            .iter()
+            .position(|c| {
+                matches!(
+                    c.as_str().unwrap_or("").to_ascii_lowercase().as_str(),
+                    "text" | "name" | "fullname"
+                )
+            })
+            .unwrap_or(1);
+        return rows
+            .iter()
+            .filter_map(|r| {
+                let arr = r.as_array()?;
+                let id = arr.get(id_idx)?.as_str().unwrap_or("").trim().to_string();
+                let text = arr.get(text_idx)?.as_str().unwrap_or("").trim().to_string();
+                Some((id, text))
+            })
+            .collect();
+    }
+    vec![]
+}
+
 fn parse_campuses_json(data: &Value) -> Vec<Campus> {
-    let Some(arr) = data.get("results").and_then(|v| v.as_array()) else {
-        return vec![];
-    };
     let mut out = Vec::new();
-    for item in arr {
-        let id = item.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
-        let text = item.get("text").and_then(|v| v.as_str()).unwrap_or("").trim();
+    for (id, text) in extract_rows(data) {
         if id.is_empty() || id == "X" || text.is_empty() {
             continue;
         }
         if text.to_ascii_uppercase().contains("SELANGOR") {
             out.push(Campus {
-                code: id.to_string(),
-                fullname: text.to_string(),
+                code: id,
+                fullname: text,
                 needs_faculty: true,
             });
         } else if let Some((code, name)) = text.split_once('-') {
             out.push(Campus {
-                code: code.trim().to_string(),
+                code: if id.is_empty() { code.trim().to_string() } else { id },
                 fullname: name.trim().to_string(),
                 needs_faculty: false,
             });
         } else {
             out.push(Campus {
-                code: id.to_string(),
-                fullname: text.to_string(),
+                code: id,
+                fullname: text,
                 needs_faculty: false,
             });
         }
@@ -473,27 +698,62 @@ fn parse_campuses_json(data: &Value) -> Vec<Campus> {
     out
 }
 
-fn parse_faculties_json(data: &Value) -> Vec<Faculty> {
-    let Some(arr) = data.get("results").and_then(|v| v.as_array()) else {
-        return vec![];
-    };
+fn parse_campuses_text(raw: &str) -> Vec<Campus> {
+    static RE_BR: OnceLock<Regex> = OnceLock::new();
+    let re_br = RE_BR.get_or_init(|| Regex::new(r"(?i)<br\s*/?>").unwrap());
     let mut out = Vec::new();
-    for item in arr {
-        let id = item.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
-        let text = item.get("text").and_then(|v| v.as_str()).unwrap_or("").trim();
+    for line in re_br.split(raw) {
+        let trimmed = line.trim();
+        if let Some((code, name)) = trimmed.split_once('-') {
+            let code = code.trim();
+            let name = name.trim();
+            if !code.is_empty() && code != "X" && !name.is_empty() && code.len() <= 8 {
+                out.push(Campus {
+                    code: code.to_string(),
+                    fullname: name.to_string(),
+                    needs_faculty: name.to_ascii_uppercase().contains("SELANGOR"),
+                });
+            }
+        }
+    }
+    out
+}
+
+fn parse_faculties_json(data: &Value) -> Vec<Faculty> {
+    let mut out = Vec::new();
+    for (id, text) in extract_rows(data) {
         if text.is_empty() {
             continue;
         }
         if let Some((code, name)) = text.split_once('-') {
             out.push(Faculty {
-                code: code.trim().to_string(),
+                code: if id.is_empty() { code.trim().to_string() } else { id },
                 fullname: name.trim().to_string(),
             });
         } else if !id.is_empty() {
             out.push(Faculty {
-                code: id.to_string(),
-                fullname: text.to_string(),
+                code: id,
+                fullname: text,
             });
+        }
+    }
+    out
+}
+
+fn parse_faculties_text(raw: &str) -> Vec<Faculty> {
+    static RE_BR: OnceLock<Regex> = OnceLock::new();
+    let re_br = RE_BR.get_or_init(|| Regex::new(r"(?i)<br\s*/?>").unwrap());
+    let mut out = Vec::new();
+    for line in re_br.split(raw) {
+        if let Some((code, name)) = line.trim().split_once('-') {
+            let code = code.trim();
+            let name = name.trim();
+            if !code.is_empty() && !name.is_empty() && code.len() <= 8 {
+                out.push(Faculty {
+                    code: code.to_string(),
+                    fullname: name.to_string(),
+                });
+            }
         }
     }
     out
@@ -506,6 +766,7 @@ pub fn parse_subjects_html(html: &str) -> Vec<SubjectItem> {
     let a_sel = Selector::parse("a").unwrap();
 
     let mut out = Vec::new();
+    let mut seen = HashSet::new();
     for (idx, row) in doc.select(&tr_sel).enumerate() {
         if idx == 0 {
             continue;
@@ -527,8 +788,13 @@ pub fn parse_subjects_html(html: &str) -> Vec<SubjectItem> {
             .and_then(|a| a.value().attr("href"))
             .unwrap_or("")
             .trim()
+            .trim_start_matches('/')
             .to_string();
-        if !subject.is_empty() && !href.is_empty() && is_safe_icress_path(&href) {
+        if !subject.is_empty()
+            && !href.is_empty()
+            && is_safe_icress_path(&href)
+            && seen.insert(href.clone())
+        {
             out.push(SubjectItem {
                 subject,
                 path: href,
@@ -545,6 +811,7 @@ pub fn parse_groups_html(html: &str, course_code: &str) -> Vec<GroupBundle> {
     let code = course_code.trim().to_uppercase();
 
     let mut map: BTreeMap<String, Vec<NormalizedSlot>> = BTreeMap::new();
+    let mut seen = HashSet::new();
     for (idx, row) in doc.select(&tr_sel).enumerate() {
         if idx == 0 {
             continue;
@@ -573,19 +840,13 @@ pub fn parse_groups_html(html: &str, course_code: &str) -> Vec<GroupBundle> {
 
         let mode_or_type = cells.get(3).cloned().unwrap_or_default();
         let venue = cells.get(5).cloned().unwrap_or_default();
-        let extra = cells.get(6).cloned().unwrap_or_default();
-        let session_type = infer_session_type(&format!("{} {}", mode_or_type, extra));
-        let lecturer = if extra.is_empty()
-            || extra.eq_ignore_ascii_case("LECTURE")
-            || extra.eq_ignore_ascii_case("TUTORIAL")
-            || extra.eq_ignore_ascii_case("LAB")
-        {
-            String::new()
-        } else {
-            extra
-        };
+        let session_type = infer_session_type(&mode_or_type);
 
+        // In UiTM iCRESS, cells[6] is the program/subject code (not the lecturer name)
         let ext_key = format!("icress|{}|{}|{}|{}-{}", code, group, day, start_min, end_min);
+        if !seen.insert(ext_key.clone()) {
+            continue;
+        }
         map.entry(group.clone()).or_default().push(NormalizedSlot {
             course_code: code.clone(),
             title: String::new(),
@@ -595,7 +856,7 @@ pub fn parse_groups_html(html: &str, course_code: &str) -> Vec<GroupBundle> {
             start_min,
             end_min,
             venue,
-            lecturer,
+            lecturer: String::new(),
             external_key: ext_key,
             source: "uitm_icress".to_string(),
             source_ref: code.clone(),
@@ -608,14 +869,22 @@ pub fn parse_groups_html(html: &str, course_code: &str) -> Vec<GroupBundle> {
 }
 
 pub fn parse_matric_json(data: &Value) -> Vec<NormalizedSlot> {
-    let Some(days) = data.as_array() else {
-        return vec![];
+    // Support BOTH real cdn.uitm.link date-keyed Object {"2026-12-28": {"hari": ..., "jadual": [...]}}
+    // AND legacy Array [{"hari": ..., "jadual": [...]}].
+    let day_objects: Vec<&Value> = match data {
+        Value::Array(arr) => arr.iter().collect(),
+        Value::Object(map) => {
+            let mut entries: Vec<(&String, &Value)> = map.iter().collect();
+            entries.sort_by_key(|(k, _)| *k);
+            entries.into_iter().map(|(_, v)| v).collect()
+        }
+        _ => return vec![],
     };
 
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut out = Vec::new();
+    let mut index_by_key: HashMap<String, usize> = HashMap::new();
+    let mut out: Vec<NormalizedSlot> = Vec::new();
 
-    for day_obj in days {
+    for day_obj in day_objects {
         let hari = day_obj.get("hari").and_then(|v| v.as_str()).unwrap_or("");
         let Some(classes) = day_obj.get("jadual").and_then(|v| v.as_array()) else {
             continue;
@@ -627,6 +896,9 @@ pub fn parse_matric_json(data: &Value) -> Vec<NormalizedSlot> {
                 .unwrap_or("")
                 .trim()
                 .to_uppercase();
+            if course_code.is_empty() {
+                continue;
+            }
             let title = cls
                 .get("course_desc")
                 .and_then(|v| v.as_str())
@@ -658,11 +930,25 @@ pub fn parse_matric_json(data: &Value) -> Vec<NormalizedSlot> {
                 continue;
             };
 
-            let dedup_key = format!("matric|{}|{}|{}|{}-{}", course_code, group, day, start_min, end_min);
-            if !seen.insert(dedup_key.clone()) {
+            let dedup_key = format!(
+                "matric|{}|{}|{}|{}-{}",
+                course_code, group, day, start_min, end_min
+            );
+            if let Some(&idx) = index_by_key.get(&dedup_key) {
+                // Merge richer metadata if an earlier week had null room/lecturer/title
+                if out[idx].venue.is_empty() && !venue.is_empty() {
+                    out[idx].venue = venue;
+                }
+                if out[idx].lecturer.is_empty() && !lecturer.is_empty() {
+                    out[idx].lecturer = lecturer;
+                }
+                if out[idx].title.is_empty() && !title.is_empty() {
+                    out[idx].title = title;
+                }
                 continue;
             }
 
+            index_by_key.insert(dedup_key.clone(), out.len());
             out.push(NormalizedSlot {
                 course_code,
                 title,
@@ -748,7 +1034,7 @@ fn normalize_time_to_min(hour: u16, min: u16, meridiem: Option<&str>) -> Option<
         return None;
     }
     let h24 = if (13..=23).contains(&hour) {
-        // Fix UiTM's quirky "14:00 PM" / "13:00 PM" notation
+        // Fix UiTM's quirky "14:00 PM" / "16:00 PM" notation
         hour
     } else if hour == 24 && min == 0 {
         24
@@ -835,6 +1121,54 @@ mod tests {
     }
 
     #[test]
+    fn parses_date_keyed_mystudent_object_and_merges_null_rooms() {
+        let json = serde_json::json!({
+            "2026-12-28": {
+                "hari": "Monday",
+                "jadual": [
+                    {"course_desc": "PEMBELAJARAN MESIN", "courseid": "ISP560", "groups": "CS2594A", "masa": "08:00 AM - 10:00 AM", "bilik": null},
+                    {"course_desc": "BAHASA INGGERIS", "courseid": "LCC500", "groups": "CSLCC500-01", "masa": "14:00 PM - 16:00 PM", "bilik": "Bilik BK28"}
+                ]
+            },
+            "2027-01-04": {
+                "hari": "Monday",
+                "jadual": [
+                    {"course_desc": "PEMBELAJARAN MESIN", "courseid": "ISP560", "groups": "CS2594A", "masa": "08:00 AM - 10:00 AM", "bilik": "MK3", "lecturer": "Dr. Amir"}
+                ]
+            }
+        });
+        let slots = parse_matric_json(&json);
+        assert_eq!(slots.len(), 2);
+        assert_eq!(slots[0].course_code, "ISP560");
+        assert_eq!(slots[0].venue, "MK3");
+        assert_eq!(slots[0].lecturer, "Dr. Amir");
+        assert_eq!(slots[1].course_code, "LCC500");
+        assert_eq!(slots[1].start_min, 840);
+        assert_eq!(slots[1].end_min, 960);
+    }
+
+    #[test]
+    fn maps_distinct_hidden_input_id_to_name_in_main_page() {
+        let html = r#"
+        <html><body>
+          <input type="hidden" id="tok_id_1" name="tok_name_1" value="" />
+          <script>
+            function check_form_before_submit() {
+              document.getElementById('tok_id_1').value = 'secret_val';
+              $.ajax({ url: 'INDEX_RESULT_CUSTOM.cfm' });
+            }
+            function find_cam_icress_student() {
+              $.ajax({ url: 'AJAX_campus.cfm' });
+            }
+          </script>
+        </body></html>"#;
+        let info = parse_main_page_info(html, "CFID=1".into());
+        assert_eq!(info.hidden_inputs.get("tok_name_1").map(String::as_str), Some("secret_val"));
+        assert_eq!(info.submission_path, "INDEX_RESULT_CUSTOM.cfm");
+        assert_eq!(info.campus_select_location, "AJAX_campus.cfm");
+    }
+
+    #[test]
     fn rejects_ssrf_paths() {
         assert!(is_safe_icress_path("list.cfm?course=CSC404&campus=B"));
         assert!(is_safe_icress_path("21_timetable_report_view.cfm?id=123"));
@@ -845,12 +1179,12 @@ mod tests {
     }
 
     #[test]
-    fn parses_icress_groups_html_table() {
+    fn parses_icress_groups_without_putting_program_code_in_lecturer() {
         let html = r#"
         <table>
-          <tr><th>No</th><th>Day/Time</th><th>Group</th><th>Mode</th><th>Attempt</th><th>Room</th></tr>
-          <tr><td>1</td><td>MONDAY ( 14:00 PM-16:00 PM )</td><td>CS2403A</td><td>Full-Time</td><td>1</td><td>DK1</td></tr>
-          <tr><td>2</td><td>WEDNESDAY ( 08:00 AM-10:00 AM )</td><td>CS2403A</td><td>Lab</td><td>1</td><td>MK2</td></tr>
+          <tr><th>No</th><th>Day/Time</th><th>Group</th><th>Mode</th><th>Attempt</th><th>Room</th><th>Program</th></tr>
+          <tr><td>1</td><td>MONDAY ( 14:00 PM-16:00 PM )</td><td>CS2403A</td><td>Full-Time</td><td>1</td><td>DK1</td><td>CS240</td></tr>
+          <tr><td>2</td><td>WEDNESDAY ( 08:00 AM-10:00 AM )</td><td>CS2403A</td><td>Lab</td><td>1</td><td>MK2</td><td>CS240</td></tr>
         </table>"#;
         let groups = parse_groups_html(html, "csc404");
         assert_eq!(groups.len(), 1);
@@ -858,6 +1192,7 @@ mod tests {
         assert_eq!(groups[0].sessions.len(), 2);
         assert_eq!(groups[0].sessions[0].start_min, 840);
         assert_eq!(groups[0].sessions[0].venue, "DK1");
+        assert_eq!(groups[0].sessions[0].lecturer, "");
         assert_eq!(groups[0].sessions[1].session_type, "lab");
     }
 

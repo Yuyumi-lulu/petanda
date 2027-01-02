@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct NormalizedSlot {
@@ -65,6 +66,8 @@ pub struct SubjectsQuery {
     pub campus: String,
     #[serde(default)]
     pub faculty: String,
+    #[serde(default)]
+    pub course: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -110,7 +113,7 @@ fn default_parity() -> String {
 }
 
 fn default_color() -> String {
-    "#2563eb".to_string()
+    "#3b5bff".to_string()
 }
 
 #[derive(Debug, Deserialize)]
@@ -149,4 +152,41 @@ pub struct ExportIcsRequest {
     pub calendar_name: String,
     #[serde(default)]
     pub slots: Vec<ExportSlot>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GenerateCourseInput {
+    #[serde(alias = "course_code")]
+    pub course_code: String,
+    pub groups: Vec<GroupBundle>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GenerateRequest {
+    pub courses: Vec<GenerateCourseInput>,
+    #[serde(default, alias = "existing_slots")]
+    pub existing_slots: Vec<crate::schedule::ScheduleSlot>,
+    #[serde(default = "default_strategy")]
+    pub strategy: String,
+    #[serde(default, alias = "max_results")]
+    pub max_results: Option<usize>,
+}
+
+fn default_strategy() -> String {
+    "balanced".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeneratedOption {
+    pub rank: usize,
+    pub score: i32,
+    pub campus_days: usize,
+    pub free_days: Vec<u8>,
+    pub earliest_start_min: u16,
+    pub total_gap_min: u16,
+    pub selections: BTreeMap<String, String>,
+    pub slots: Vec<crate::schedule::ScheduleSlot>,
 }

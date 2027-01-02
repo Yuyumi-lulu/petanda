@@ -2,8 +2,10 @@ use jni::objects::{JClass, JString};
 use jni::sys::{jint, jstring};
 use jni::JNIEnv;
 use petanda::export::{render_ics, render_standalone_html};
-use petanda::models::{ExportIcsRequest, ExportSiteRequest, NormalizedSlot};
-use petanda::schedule::{detect_conflicts, find_now_and_next, merge_uitm_slots, ScheduleSlot};
+use petanda::models::{ExportIcsRequest, ExportSiteRequest, GenerateRequest, NormalizedSlot};
+use petanda::schedule::{
+    detect_conflicts, find_now_and_next, generate_timetables, merge_uitm_slots, ScheduleSlot,
+};
 use petanda::uitm::UitmClient;
 use serde::Serialize;
 use serde_json::json;
@@ -95,11 +97,13 @@ pub extern "system" fn Java_com_petanda_app_rust_PetandaNative_nativeUitmSubject
     _class: JClass,
     campus: JString,
     faculty: JString,
+    course: JString,
 ) -> jstring {
     wrap_jni(&mut env, |e| {
         let c = get_string(e, &campus)?;
         let f = get_string(e, &faculty)?;
-        let items = runtime().block_on(client().get_subjects(&c, &f))?;
+        let q = get_string(e, &course)?;
+        let items = runtime().block_on(client().get_subjects(&c, &f, &q))?;
         Ok(ok_json(&items))
     })
 }
@@ -194,6 +198,21 @@ pub extern "system" fn Java_com_petanda_app_rust_PetandaNative_nativeMergeUitm(
             serde_json::from_str(&inc_raw).map_err(|err| format!("Bad incoming JSON: {err}"))?;
         let plan = merge_uitm_slots(&existing, &incoming, &sk, &sr);
         Ok(ok_json(&plan))
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_petanda_app_rust_PetandaNative_nativeGenerateTimetables(
+    mut env: JNIEnv,
+    _class: JClass,
+    req_json: JString,
+) -> jstring {
+    wrap_jni(&mut env, |e| {
+        let raw = get_string(e, &req_json)?;
+        let req: GenerateRequest =
+            serde_json::from_str(&raw).map_err(|err| format!("Bad generate JSON: {err}"))?;
+        let options = generate_timetables(&req);
+        Ok(ok_json(&options))
     })
 }
 

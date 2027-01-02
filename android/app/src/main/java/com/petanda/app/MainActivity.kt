@@ -1,6 +1,5 @@
 package com.petanda.app
 
-import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -10,9 +9,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -24,10 +23,10 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.petanda.app.ui.PetandaViewModel
-import com.petanda.app.ui.screens.ImportScreen
+import com.petanda.app.ui.screens.GeneratorScreen
 import com.petanda.app.ui.screens.ScheduleScreen
 import com.petanda.app.ui.screens.SettingsScreen
-import com.petanda.app.ui.screens.WebsiteBuilderScreen
+import com.petanda.app.ui.screens.StudioScreen
 import com.petanda.app.ui.theme.PetandaTheme
 import kotlinx.coroutines.launch
 
@@ -38,7 +37,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        handleDeepLink(intent)
 
         setContent {
             val state by vm.state.collectAsState()
@@ -53,14 +51,26 @@ class MainActivity : ComponentActivity() {
 
             PetandaTheme(themeMode = state.settings.theme) {
                 Scaffold(
+                    containerColor = MaterialTheme.colorScheme.background,
                     topBar = {
                         TopAppBar(
-                            title = { Text("Petanda", fontWeight = FontWeight.Bold) },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.background,
+                            ),
+                            title = {
+                                Text(
+                                    "Petanda",
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                )
+                            },
                         )
                     },
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     bottomBar = {
-                        NavigationBar {
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                        ) {
                             NavigationBarItem(
                                 selected = state.activeTab == 0,
                                 onClick = { vm.selectTab(0) },
@@ -70,14 +80,14 @@ class MainActivity : ComponentActivity() {
                             NavigationBarItem(
                                 selected = state.activeTab == 1,
                                 onClick = { vm.selectTab(1) },
-                                icon = { Icon(Icons.Default.CloudDownload, contentDescription = null) },
-                                label = { Text("UiTM") },
+                                icon = { Icon(Icons.Default.AutoAwesome, contentDescription = null) },
+                                label = { Text("Generator") },
                             )
                             NavigationBarItem(
                                 selected = state.activeTab == 2,
                                 onClick = { vm.selectTab(2) },
-                                icon = { Icon(Icons.Default.Language, contentDescription = null) },
-                                label = { Text("My Site") },
+                                icon = { Icon(Icons.Default.Palette, contentDescription = null) },
+                                label = { Text("Studio") },
                             )
                             NavigationBarItem(
                                 selected = state.activeTab == 3,
@@ -94,10 +104,10 @@ class MainActivity : ComponentActivity() {
                                 state = state,
                                 onSaveSlot = { vm.saveSlot(it) },
                                 onDeleteSlot = { vm.deleteSlot(it) },
-                                onOpenImportTab = { vm.selectTab(1) },
+                                onOpenGeneratorTab = { vm.selectTab(1) },
                             )
-                            1 -> ImportScreen(state = state, vm = vm)
-                            2 -> WebsiteBuilderScreen(state = state, vm = vm)
+                            1 -> GeneratorScreen(state = state, vm = vm)
+                            2 -> StudioScreen(state = state, vm = vm)
                             else -> SettingsScreen(
                                 state = state,
                                 vm = vm,
@@ -107,20 +117,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-        }
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        handleDeepLink(intent)
-    }
-
-    private fun handleDeepLink(intent: Intent?) {
-        val data = intent?.data ?: return
-        val path = data.path ?: return
-        if (path.startsWith("/site/")) {
-            val slug = path.removePrefix("/site/").substringBefore('/')
-            if (slug.isNotBlank()) vm.handleIncomingSiteSlug(slug)
         }
     }
 

@@ -1,499 +1,133 @@
 <!doctype html>
-<html lang="en" data-theme="system">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#2563eb" />
-  <title>Petanda — Timetable &amp; Schedule Site</title>
-  <link rel="manifest" href="/manifest.webmanifest" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Petanda — Android Timetable App</title>
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-  <link rel="stylesheet" href="/static/styles.css" />
+  <style>
+    :root {
+      --bg: #f8f7f4;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: #eceae4;
+      --accent: #3b5bff;
+      --ok: #15803d;
+      --ok-bg: #dcfce7;
+      --warn: #b45309;
+      --warn-bg: #fef3c7;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b0f1a;
+        --card: #131a2a;
+        --text: #f1f5f9;
+        --muted: #94a3b8;
+        --border: #1e293b;
+        --accent: #6b84ff;
+        --ok: #4ade80;
+        --ok-bg: rgba(34, 197, 94, 0.16);
+        --warn: #fbbf24;
+        --warn-bg: rgba(245, 158, 11, 0.16);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px 16px;
+      background: radial-gradient(circle at top right, color-mix(in srgb, var(--accent) 12%, transparent), transparent 45%), var(--bg);
+      color: var(--text);
+      font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+    }
+    .card {
+      width: min(460px, 100%);
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      padding: 28px 24px;
+      box-shadow: 0 20px 50px rgba(15, 23, 42, 0.08);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand img { width: 48px; height: 48px; border-radius: 14px; }
+    h1 { margin: 0; font-size: 1.55rem; letter-spacing: -0.025em; }
+    .tag { margin: 2px 0 0; font-size: 0.88rem; color: var(--muted); }
+    .lead { margin: 18px 0 20px; font-size: 0.96rem; line-height: 1.55; color: var(--text); }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      width: 100%; padding: 14px 18px; border-radius: 14px;
+      background: var(--accent); color: #fff; font-weight: 700; font-size: 0.98rem;
+      text-decoration: none; border: 0; cursor: pointer;
+    }
+    .btn:hover { filter: brightness(0.95); }
+    .pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 5px 11px; border-radius: 999px; font-size: 0.78rem; font-weight: 600;
+      background: var(--bg); color: var(--muted); border: 1px solid var(--border);
+    }
+    .pill.ok { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
+    .pill.warn { background: var(--warn-bg); color: var(--warn); border-color: transparent; }
+    ul {
+      margin: 20px 0 0; padding: 16px 0 0 18px;
+      border-top: 1px solid var(--border);
+      font-size: 0.88rem; color: var(--muted); line-height: 1.65;
+    }
+    .foot { margin-top: 18px; font-size: 0.78rem; color: var(--muted); text-align: center; }
+  </style>
 </head>
 <body>
-  <header class="topbar">
-    <div class="topbar-inner">
-      <a href="/" class="brand" style="text-decoration:none">
-        <img src="/icon.svg" alt="Petanda icon" />
-        <span>Petanda</span>
-      </a>
-
-      <nav class="desktop-tabs" aria-label="Main sections">
-        <button class="tab-btn active" data-tab="schedule" type="button">Schedule</button>
-        <button class="tab-btn" data-tab="import" type="button">UiTM Import</button>
-        <button class="tab-btn" data-tab="builder" type="button">My Website</button>
-        <button class="tab-btn" data-tab="settings" type="button">Settings</button>
-      </nav>
-
-      <div class="topbar-actions">
-        <span id="offlineBadge" class="badge badge-warn hidden">Offline</span>
-        <button id="quickThemeBtn" class="icon-btn" type="button" title="Switch theme" aria-label="Switch theme">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
-        </button>
-        <button id="authBtn" class="btn btn-primary btn-sm" type="button">Sign in with Google</button>
-        <button id="userPill" class="user-pill hidden" type="button" title="Account settings">
-          <span id="userAvatar" class="user-avatar">P</span>
-          <span id="userName" class="user-name-label">Account</span>
-        </button>
-      </div>
-    </div>
-  </header>
-
-  <main class="container">
-    <!-- Guest preview banner -->
-    <div id="guestBanner" class="alert-bar alert-info hidden">
-      <span>Previewing sample UiTM classes. Sign in with Google whenever you're ready to save, sync across devices, or publish your own timetable site.</span>
-      <button id="guestSignInBtn" class="btn btn-primary btn-sm" type="button">Sign in with Google</button>
-    </div>
-
-    <!-- Incoming classmate site import prompt -->
-    <div id="importSiteBanner" class="alert-bar alert-info hidden">
-      <span id="importSiteText">Ready to import a shared timetable.</span>
-      <div class="row-actions">
-        <button id="confirmImportSiteBtn" class="btn btn-primary btn-sm" type="button">Review &amp; Import</button>
-        <button id="dismissImportSiteBtn" class="btn btn-sm" type="button">Dismiss</button>
+  <main class="card">
+    <div class="brand">
+      <img src="/icon.svg" alt="Petanda" />
+      <div>
+        <h1>Petanda</h1>
+        <p class="tag">Android Timetable App · v1.1</p>
       </div>
     </div>
 
-    <!-- TAB 1: SCHEDULE -->
-    <section id="tab-schedule" class="tab-panel">
-      <div id="nowBanner" class="now-banner"></div>
-      <div id="conflictBanner" class="alert-bar alert-danger hidden"></div>
+    <p class="lead">
+      Your daily UiTM schedule, clash-free timetable generator, free-gap timeline, class reminders, home-screen widget, and lock-screen wallpaper studio — built directly for your phone.
+    </p>
 
-      <div class="toolbar">
-        <div class="pill-group" id="sourceFilterPills">
-          <button class="pill active" data-source="all" type="button">All</button>
-          <button class="pill" data-source="uitm" type="button">UiTM</button>
-          <button class="pill" data-source="custom" type="button">Custom</button>
-          <button class="pill" data-source="imported" type="button">Imported</button>
-        </div>
+    <a class="btn" href="/download/petanda.apk" download="petanda.apk">
+      Download Android App (.apk)
+    </a>
 
-        <div class="pill-group">
-          <select id="parityFilter" class="select" style="width:auto;padding:5px 10px;font-size:.82rem" aria-label="Filter by week parity">
-            <option value="all">All weeks</option>
-            <option value="odd">Odd weeks</option>
-            <option value="even">Even weeks</option>
-          </select>
-          <div class="pill-group" id="viewModePills">
-            <button class="pill active" data-view="grid" type="button">Grid</button>
-            <button class="pill" data-view="agenda" type="button">Day</button>
-          </div>
-          <button id="addSlotBtn" class="btn btn-primary btn-sm" type="button">+ Add Class</button>
-        </div>
-      </div>
+    <div class="pills">
+      <span id="apiPill" class="pill">Checking API…</span>
+      <span id="uitmPill" class="pill">Checking iCRESS…</span>
+    </div>
 
-      <div id="dayFilterBar" class="pill-group hidden" style="margin-bottom:12px"></div>
-      <div id="scheduleContainer"></div>
-    </section>
+    <ul>
+      <li>Install <code>petanda.apk</code> on Android 8.0 or newer.</li>
+      <li>Import classes with your UiTM matric number, search courses, or build custom options.</li>
+      <li>Generate clash-free weeks and save a custom lock-screen wallpaper straight to your gallery.</li>
+    </ul>
 
-    <!-- TAB 2: UiTM IMPORT -->
-    <section id="tab-import" class="tab-panel hidden">
-      <div class="card">
-        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px">
-          <div>
-            <h2 class="card-title">Import Timetable Sources</h2>
-            <p class="card-desc" style="margin-bottom:0">Pull classes from UiTM (MyStudent or iCRESS) or a classmate's Petanda website. Your custom edits and locked slots stay untouched.</p>
-          </div>
-          <span id="icressHealthBadge" class="badge">Checking iCRESS...</span>
-        </div>
-
-        <div class="subtabs" id="importSubtabs">
-          <button class="pill active" data-subtab="matric" type="button">Matric Auto-Fetch</button>
-          <button class="pill" data-subtab="icress" type="button">iCRESS Course Browser</button>
-          <button class="pill" data-subtab="site" type="button">Import /site/ URL</button>
-        </div>
-
-        <!-- Subtab: Matric -->
-        <div id="subtab-matric">
-          <div class="form-grid" style="max-width:640px">
-            <div class="field field-full">
-              <label for="matricInput">UiTM Student / Matric Number</label>
-              <div class="row-actions" style="flex-wrap:nowrap">
-                <input id="matricInput" class="input" type="text" inputmode="numeric" maxlength="16" placeholder="e.g. 2024123456" />
-                <button id="fetchMatricBtn" class="btn btn-primary" type="button">Fetch</button>
-              </div>
-            </div>
-            <div class="field field-full">
-              <label class="checkbox-row">
-                <input id="saveMatricToggle" type="checkbox" />
-                <span>Save my matric number privately for 1-click re-sync</span>
-              </label>
-            </div>
-          </div>
-          <div id="quickResyncRow" class="alert-bar alert-info hidden" style="margin-top:12px">
-            <span id="savedMatricLabel">Saved matric ready for 1-click re-sync.</span>
-            <div class="row-actions">
-              <button id="resyncMatricBtn" class="btn btn-primary btn-sm" type="button">Re-sync Now</button>
-              <button id="forgetMatricBtn" class="btn btn-sm" type="button">Forget</button>
-            </div>
-          </div>
-          <div id="matricStatus" style="margin-top:12px"></div>
-          <div id="matricPreview" style="margin-top:12px"></div>
-        </div>
-
-        <!-- Subtab: iCRESS -->
-        <div id="subtab-icress" class="hidden">
-          <div id="icressNotice" class="alert-bar alert-warn hidden"></div>
-          <div class="form-grid">
-            <div class="field">
-              <label for="campusSelect">Campus</label>
-              <select id="campusSelect" class="select">
-                <option value="">Loading campuses...</option>
-              </select>
-            </div>
-            <div class="field" id="facultyField">
-              <label for="facultySelect">Faculty (for Selangor campuses)</label>
-              <select id="facultySelect" class="select">
-                <option value="">All / Select faculty...</option>
-              </select>
-            </div>
-            <div class="field field-full">
-              <div class="row-actions">
-                <button id="loadSubjectsBtn" class="btn btn-primary" type="button">Load Courses</button>
-                <input id="subjectSearchInput" class="input" style="max-width:260px" type="search" placeholder="Filter course code (e.g. CSC404)" />
-              </div>
-            </div>
-          </div>
-          <div id="subjectsResult" style="margin-top:14px"></div>
-          <div id="groupsResult" style="margin-top:16px"></div>
-        </div>
-
-        <!-- Subtab: Import from /site/slug -->
-        <div id="subtab-site" class="hidden">
-          <div style="max-width:560px">
-            <div class="field">
-              <label for="importSlugInput">Classmate's Petanda site link or slug</label>
-              <div class="row-actions" style="flex-wrap:nowrap">
-                <input id="importSlugInput" class="input" type="text" placeholder="e.g. cs240-3a or /site/cs240-3a" />
-                <button id="previewSiteBtn" class="btn btn-primary" type="button">Preview</button>
-              </div>
-            </div>
-          </div>
-          <div id="siteImportResult" style="margin-top:14px"></div>
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 3: MY WEBSITE BUILDER -->
-    <section id="tab-builder" class="tab-panel hidden">
-      <div class="split-layout">
-        <div class="card">
-          <h2 class="card-title">Your Timetable Website</h2>
-          <p class="card-desc">Build a clean shareable page at <strong>/site/&lt;slug&gt;</strong> right inside Petanda, choose what stays public, and let classmates import it or download standalone HTML.</p>
-
-          <div class="form-grid">
-            <div class="field field-full">
-              <label for="siteSlugInput">Page URL Slug</label>
-              <div class="row-actions" style="flex-wrap:nowrap">
-                <span class="badge" style="padding:8px 10px;border-radius:10px">/site/</span>
-                <input id="siteSlugInput" class="input" type="text" maxlength="48" placeholder="cs240-3a" />
-              </div>
-              <small id="slugHint" style="color:var(--muted);font-size:.76rem">3–48 lowercase letters, numbers, or hyphens.</small>
-            </div>
-
-            <div class="field field-full">
-              <label for="siteTitleInput">Website Title</label>
-              <input id="siteTitleInput" class="input" type="text" maxlength="80" placeholder="CS240 Part 3 Timetable" />
-            </div>
-
-            <div class="field field-full">
-              <label for="siteSubtitleInput">Subtitle / Note</label>
-              <input id="siteSubtitleInput" class="input" type="text" maxlength="200" placeholder="Oct 2026 – Feb 2027 · UiTM Shah Alam" />
-            </div>
-
-            <div class="field">
-              <label for="siteAuthorInput">Display Name / Author</label>
-              <input id="siteAuthorInput" class="input" type="text" maxlength="60" placeholder="e.g. Aina (Class Rep)" />
-            </div>
-
-            <div class="field">
-              <label for="siteThemeSelect">Page Theme</label>
-              <select id="siteThemeSelect" class="select">
-                <option value="system">Auto (System)</option>
-                <option value="light">Light</option>
-                <option value="dark">Dark</option>
-              </select>
-            </div>
-
-            <div class="field">
-              <label for="siteWeekPresetSelect">Week Layout</label>
-              <select id="siteWeekPresetSelect" class="select">
-                <option value="mon_fri">Mon – Fri</option>
-                <option value="sun_thu">Sun – Thu (Kedah/Kelantan/Terengganu)</option>
-                <option value="full_week">Full Week (Mon – Sun)</option>
-              </select>
-            </div>
-
-            <div class="field">
-              <label for="sitePublishModeSelect">What to publish</label>
-              <select id="sitePublishModeSelect" class="select">
-                <option value="merged">Merged schedule (UiTM + Custom)</option>
-                <option value="custom_only">Custom classes only</option>
-              </select>
-            </div>
-
-            <div class="field field-full">
-              <label>Accent Color</label>
-              <div id="siteAccentSwatches" class="swatches"></div>
-            </div>
-
-            <div class="field field-full">
-              <label class="checkbox-row">
-                <input id="siteAllowImport" type="checkbox" checked />
-                <span>Allow classmates to import this schedule into their Petanda</span>
-              </label>
-            </div>
-
-            <div class="field field-full">
-              <label class="checkbox-row">
-                <input id="siteIsPublished" type="checkbox" checked />
-                <span>Make webpage publicly accessible at /site/&lt;slug&gt;</span>
-              </label>
-            </div>
-          </div>
-
-          <div class="row-actions" style="margin-top:16px">
-            <button id="publishSiteBtn" class="btn btn-primary" type="button">Publish Website</button>
-            <button id="builderAddCustomBtn" class="btn" type="button">+ Add Custom Class</button>
-            <button id="exportHtmlBtn" class="btn" type="button">Download HTML</button>
-            <button id="exportIcsBtn" class="btn" type="button">Export .ics</button>
-          </div>
-          <div id="builderStatus" style="margin-top:12px"></div>
-        </div>
-
-        <div>
-          <div class="card">
-            <h3 class="card-title">Live Publish Summary</h3>
-            <p class="card-desc">Private slots are automatically excluded from your public website.</p>
-            <div class="stat-row">
-              <div class="stat-box">
-                <div class="stat-num" id="pubCountPublic">0</div>
-                <div class="stat-lbl">Public slots</div>
-              </div>
-              <div class="stat-box">
-                <div class="stat-num" id="pubCountPrivate">0</div>
-                <div class="stat-lbl">Hidden private</div>
-              </div>
-              <div class="stat-box">
-                <div class="stat-num" id="pubCountCustom">0</div>
-                <div class="stat-lbl">Custom classes</div>
-              </div>
-            </div>
-
-            <div id="publishedLinkBox" class="alert-bar alert-ok hidden">
-              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" id="publishedUrlText"></span>
-              <div class="row-actions">
-                <button id="copySiteUrlBtn" class="btn btn-sm" type="button">Copy</button>
-                <a id="openSiteUrlLink" class="btn btn-primary btn-sm" href="#" target="_blank" rel="noopener noreferrer" style="text-decoration:none">Open</a>
-              </div>
-            </div>
-
-            <div class="preview-box" style="margin-top:12px">
-              <div class="preview-bar">
-                <span>● ● ●</span>
-                <span id="previewUrlLabel">/site/your-slug</span>
-              </div>
-              <div class="preview-body" id="builderPreview"></div>
-            </div>
-          </div>
-
-          <div class="card" style="margin-top:16px">
-            <h3 class="card-title">My Custom Classes</h3>
-            <p class="card-desc">Quickly edit or add classes owned by your website source.</p>
-            <div id="customClassesList"></div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 4: SETTINGS -->
-    <section id="tab-settings" class="tab-panel hidden">
-      <div class="card" style="max-width:680px">
-        <h2 class="card-title">Preferences</h2>
-        <p class="card-desc">Synced across your phone, tablet, and desktop when signed in.</p>
-
-        <div class="form-grid">
-          <div class="field">
-            <label for="settingsWeekPreset">Week Layout Preset</label>
-            <select id="settingsWeekPreset" class="select">
-              <option value="mon_fri">Mon – Fri (most UiTM campuses)</option>
-              <option value="sun_thu">Sun – Thu (Kedah, Kelantan, Terengganu)</option>
-              <option value="full_week">Full Week (Mon – Sun)</option>
-            </select>
-          </div>
-
-          <div class="field">
-            <label for="settingsTheme">Appearance</label>
-            <select id="settingsTheme" class="select">
-              <option value="system">System default</option>
-              <option value="light">Light mode</option>
-              <option value="dark">Dark mode</option>
-            </select>
-          </div>
-        </div>
-
-        <div class="row-actions" style="margin-top:16px">
-          <button id="saveSettingsBtn" class="btn btn-primary" type="button">Save Preferences</button>
-        </div>
-      </div>
-
-      <div class="card" style="max-width:680px;margin-top:16px">
-        <h2 class="card-title">Data &amp; Export</h2>
-        <p class="card-desc">Download the Android app, save your merged schedule, or manage your saved matric number.</p>
-        <div class="row-actions">
-          <a href="/download/petanda.apk" class="btn btn-primary" download="petanda.apk" style="text-decoration:none">Download Android App (.apk)</a>
-          <button id="settingsExportIcsBtn" class="btn" type="button">Export .ics Calendar</button>
-          <button id="settingsExportHtmlBtn" class="btn" type="button">Download Standalone HTML</button>
-          <button id="settingsClearMatricBtn" class="btn btn-danger hidden" type="button">Clear Saved Matric</button>
-        </div>
-      </div>
-
-      <div class="card" style="max-width:680px;margin-top:16px">
-        <h2 class="card-title">Account</h2>
-        <p id="settingsAccountInfo" class="card-desc">Not signed in. Sign in to sync your timetable across all devices.</p>
-        <div class="row-actions">
-          <button id="settingsSignInBtn" class="btn btn-primary" type="button">Sign in with Google</button>
-          <button id="settingsSignOutBtn" class="btn btn-danger hidden" type="button">Sign Out</button>
-        </div>
-      </div>
-    </section>
+    <p class="foot">App API &amp; download host for Petanda Android</p>
   </main>
 
-  <!-- Mobile Bottom Navigation -->
-  <nav class="mobile-nav" aria-label="Mobile sections">
-    <button class="mob-tab active" data-tab="schedule" type="button">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="3"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="16" y1="2" x2="16" y2="6"/></svg>
-      <span>Schedule</span>
-    </button>
-    <button class="mob-tab" data-tab="import" type="button">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-      <span>UiTM</span>
-    </button>
-    <button class="mob-tab" data-tab="builder" type="button">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-      <span>My Site</span>
-    </button>
-    <button class="mob-tab" data-tab="settings" type="button">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
-      <span>Settings</span>
-    </button>
-  </nav>
-
-  <!-- Add/Edit Slot Dialog -->
-  <dialog id="slotDialog">
-    <form id="slotForm" method="dialog">
-      <div class="dlg-header">
-        <h2 id="slotDialogTitle">Add Class</h2>
-        <button id="slotDialogClose" class="icon-btn" type="button" aria-label="Close">×</button>
-      </div>
-      <div class="dlg-body">
-        <div id="slotSourceInfo" class="badge badge-accent hidden" style="margin-bottom:12px"></div>
-        <div class="form-grid">
-          <div class="field">
-            <label for="slotCourseCode">Course Code</label>
-            <input id="slotCourseCode" class="input" type="text" maxlength="40" placeholder="e.g. CSC404" required />
-          </div>
-          <div class="field">
-            <label for="slotGroup">Group</label>
-            <input id="slotGroup" class="input" type="text" maxlength="60" placeholder="e.g. CS2403A" />
-          </div>
-          <div class="field field-full">
-            <label for="slotTitle">Course / Event Title</label>
-            <input id="slotTitle" class="input" type="text" maxlength="140" placeholder="e.g. Programming II" />
-          </div>
-          <div class="field">
-            <label for="slotType">Type</label>
-            <select id="slotType" class="select">
-              <option value="lecture">Lecture</option>
-              <option value="tutorial">Tutorial</option>
-              <option value="lab">Lab</option>
-              <option value="exam">Exam / Test</option>
-              <option value="custom">Custom Event</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="slotDay">Day</label>
-            <select id="slotDay" class="select">
-              <option value="1">Monday</option>
-              <option value="2">Tuesday</option>
-              <option value="3">Wednesday</option>
-              <option value="4">Thursday</option>
-              <option value="5">Friday</option>
-              <option value="6">Saturday</option>
-              <option value="0">Sunday</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="slotStart">Start Time</label>
-            <input id="slotStart" class="input" type="time" required />
-          </div>
-          <div class="field">
-            <label for="slotEnd">End Time</label>
-            <input id="slotEnd" class="input" type="time" required />
-          </div>
-          <div class="field">
-            <label for="slotVenue">Venue / Room</label>
-            <input id="slotVenue" class="input" type="text" maxlength="120" placeholder="e.g. DK1 or Online" />
-          </div>
-          <div class="field">
-            <label for="slotLecturer">Lecturer</label>
-            <input id="slotLecturer" class="input" type="text" maxlength="140" placeholder="e.g. Dr. Aminah" />
-          </div>
-          <div class="field">
-            <label for="slotParity">Week Parity</label>
-            <select id="slotParity" class="select">
-              <option value="all">Every week</option>
-              <option value="odd">Odd weeks only</option>
-              <option value="even">Even weeks only</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="slotMeetingUrl">Class / Meeting Link</label>
-            <input id="slotMeetingUrl" class="input" type="url" maxlength="500" placeholder="https://..." />
-          </div>
-          <div class="field">
-            <label for="slotStartDate">Start Date (optional)</label>
-            <input id="slotStartDate" class="input" type="date" />
-          </div>
-          <div class="field">
-            <label for="slotEndDate">End Date (optional)</label>
-            <input id="slotEndDate" class="input" type="date" />
-          </div>
-          <div class="field field-full">
-            <label>Color</label>
-            <div id="slotColorSwatches" class="swatches"></div>
-          </div>
-          <div class="field field-full">
-            <label for="slotNotes">Notes</label>
-            <textarea id="slotNotes" class="textarea" maxlength="1000" placeholder="Homework, lab kit, room directions..."></textarea>
-          </div>
-          <div class="field field-full">
-            <label class="checkbox-row">
-              <input id="slotIsPrivate" type="checkbox" />
-              <span>Private (hide from my published /site/ webpage)</span>
-            </label>
-          </div>
-          <div class="field field-full">
-            <label class="checkbox-row">
-              <input id="slotUserLocked" type="checkbox" />
-              <span>Lock against UiTM re-sync overwrites</span>
-            </label>
-          </div>
-        </div>
-        <div id="slotFormError" class="alert-bar alert-danger hidden" style="margin-top:12px;margin-bottom:0"></div>
-      </div>
-      <div class="dlg-footer">
-        <button id="deleteSlotBtn" class="btn btn-danger hidden" type="button">Delete</button>
-        <div class="row-actions" style="margin-left:auto">
-          <a id="slotOpenLinkBtn" class="btn hidden" href="#" target="_blank" rel="noopener noreferrer" style="text-decoration:none">Open Link ↗</a>
-          <button id="cancelSlotBtn" class="btn" type="button">Cancel</button>
-          <button id="saveSlotBtn" class="btn btn-primary" type="submit">Save Class</button>
-        </div>
-      </div>
-    </form>
-  </dialog>
-
-  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
-
-  <script type="module" src="/static/app.js"></script>
+  <script>
+    fetch('/api/health').then(r => r.json()).then(d => {
+      const el = document.getElementById('apiPill');
+      if (d.ok) { el.textContent = '● Server Online · v' + (d.version || '1.1'); el.classList.add('ok'); }
+      else { el.textContent = 'API Unavailable'; el.classList.add('warn'); }
+    }).catch(() => {
+      const el = document.getElementById('apiPill');
+      el.textContent = 'API Offline'; el.classList.add('warn');
+    });
+    fetch('/api/uitm/health').then(r => r.json()).then(d => {
+      const el = document.getElementById('uitmPill');
+      if (d.up) { el.textContent = '● iCRESS Online'; el.classList.add('ok'); }
+      else { el.textContent = 'iCRESS Restricted (App Direct Ready)'; el.classList.add('warn'); }
+    }).catch(() => {
+      const el = document.getElementById('uitmPill');
+      el.textContent = 'iCRESS Unreachable'; el.classList.add('warn');
+    });
+  </script>
 </body>
 </html>
